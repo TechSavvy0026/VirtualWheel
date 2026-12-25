@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>ProtocolTests</RootNamespace>
+    <AssemblyName>ProtocolTests</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\client\IbusReader.cs" Link="IbusReader.cs" />
+    <Compile Include="..\..\client\SteeringMath.cs" Link="SteeringMath.cs" />
+    <Compile Include="..\..\client\WheelProtocol.cs" Link="WheelProtocol.cs" />
+    <Compile Include="..\..\client\WheelReport.cs" Link="WheelReport.cs" />
+  </ItemGroup>
+
+</Project>

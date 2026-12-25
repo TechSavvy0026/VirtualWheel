@@ -1,0 +1,16 @@
+//---------------------------------------------------------------------------
+// VirtualWheel.rc
+//
+// Resource file for the VirtualWheel UMDF 2 HID minidriver.
+// Based on Microsoft's vhidmini2 sample (MIT).
+//---------------------------------------------------------------------------
+
+#include <windows.h>
+#include <ntverp.h>
+
+#define VER_FILETYPE                VFT_DLL
+#define VER_FILESUBTYPE             VFT_UNKNOWN
+#define VER_FILEDESCRIPTION_STR     "G920 Virtual Racing Wheel HID minidriver (UMDF 2)"
+#define VER_INTERNALNAME_STR        "VirtualWheel.dll"
+
+#include "common.ver"

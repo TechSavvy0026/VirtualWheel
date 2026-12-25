@@ -1,0 +1,31 @@
+# Build outputs (regenerate with scripts\build-client.ps1 / scripts\build-driver.ps1)
+build/
+**/bin/
+**/obj/
+
+# Generated driver/signing artifacts
+*.cer
+*.pfx
+*.pvk
+*.key
+*.cat
+*.dll
+*.sys
+*.exe
+*.pdb
+*.lib
+*.exp
+*.obj
+*.res
+
+# IDE / user-specific files
+.vs/
+*.user
+*.suo
+*.DotSettings.user
+
+# Local logs, dumps, settings and editor backups
+*.log
+*.dmp
+*.bak
+*.bak-*

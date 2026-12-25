@@ -1,0 +1,97 @@
+;/*++
+;
+; Module Name:
+;
+;    VirtualWheel.inx
+;
+; Abstract:
+;    INF template for the VirtualWheel UMDF 2 HID minidriver, which presents
+;    itself as a Logitech G920 (VID 046D / PID C262). WDK/StampInf expands the
+;    architecture and UMDF version placeholders and produces VirtualWheel.inf.
+;
+; Installation:
+;    devcon install VirtualWheel.inf root\VirtualWheel
+;    (or run scripts\install-driver.ps1, which also signs the catalog)
+;
+; Important:
+;    This INF depends on MsHidUmdf.inf, introduced in Windows 11 (22000).
+;
+;--*/
+[Version]
+Signature="$WINDOWS NT$"
+Class=HIDClass
+ClassGuid={745a17a0-74d3-11d0-b6fe-00a0c90f57da}
+Provider=%ProviderString%
+DriverVer = 12/20/2026,1.0.1.0
+CatalogFile=VirtualWheel.cat
+PnpLockdown=1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1=%Disk_Description%,,,
+
+[SourceDisksFiles]
+VirtualWheel.dll=1
+
+; ================= Manufacturer / models =====================
+
+[Manufacturer]
+%ManufacturerString%=VirtualWheelMfr, NTamd64.10.0...22000
+
+[VirtualWheelMfr.NTamd64.10.0...22000]
+%DeviceDesc%=VirtualWheel, root\VirtualWheel
+
+; ================= Install sections =====================
+
+[VirtualWheel.NT]
+CopyFiles=UMDriverCopy
+Include=MsHidUmdf.inf
+Needs=MsHidUmdf.NT
+Include=WUDFRD.inf
+Needs=WUDFRD_LowerFilter.NT
+
+[VirtualWheel.NT.hw]
+Include=MsHidUmdf.inf
+Needs=MsHidUmdf.NT.hw
+Include=WUDFRD.inf
+Needs=WUDFRD_LowerFilter.NT.hw
+
+[VirtualWheel.NT.Services]
+Include=MsHidUmdf.inf
+Needs=MsHidUmdf.NT.Services
+Include=WUDFRD.inf
+Needs=WUDFRD_LowerFilter.NT.Services
+
+[VirtualWheel.NT.Filters]
+Include=WUDFRD.inf
+Needs=WUDFRD_LowerFilter.NT.Filters
+
+[VirtualWheel.NT.Wdf]
+UmdfService=VirtualWheel, VirtualWheel_Install
+UmdfServiceOrder=VirtualWheel
+UmdfKernelModeClientPolicy=AllowKernelModeClients
+UmdfFileObjectPolicy=AllowNullAndUnknownFileObjects
+UmdfMethodNeitherAction=Copy
+UmdfFsContextUsePolicy=CanUseFsContext2
+
+[VirtualWheel_Install]
+UmdfLibraryVersion=2.15.0
+ServiceBinary="%13%\VirtualWheel.dll"
+
+; ================= Copy files =====================
+
+[UMDriverCopy]
+VirtualWheel.dll
+
+;---------------------------------------------------------------;
+
+[Strings]
+ProviderString     ="Logitech"
+ManufacturerString ="Logitech"
+ClassName          ="Racing Wheel"
+Disk_Description   ="G920 Virtual Racing Wheel Installation Disk"
+DeviceDesc         ="G920 Driving Force Racing Wheel for Xbox One"
+WudfRdDisplayName  ="Windows Driver Foundation - User-mode Driver Framework Reflector"
+
