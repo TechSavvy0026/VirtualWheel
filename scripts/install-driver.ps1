@@ -275,7 +275,7 @@ function Register-OemTree {
             finally { $axisKey.Close() }
         }
 
-        for ($i = 0; $i -le 17; $i++) {
+        for ($i = 0; $i -le 18; $i++) {
             $btn = $key.CreateSubKey("Buttons\$i")
             if (-not $btn) { continue }
             try {

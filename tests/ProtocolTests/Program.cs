@@ -24,6 +24,9 @@ internal static class Program
         TestSteeringMapping();
         TestPedalMapping();
         TestButtonMapping();
+        TestConfigurableButtonBindings();
+        TestAllG920Buttons();
+        TestButtonBindingNormalization();
         TestFailsafeWindow();
 
         Console.WriteLine();
@@ -279,14 +282,102 @@ internal static class Program
         channels[8] = 0x8000;
         Check(SteeringMath.RawToButtons(channels) == 0x30, "shift values at 0x8000 are pressed");
 
-        // Unused CH4..CH7 never produce a button.
+        // Unused CH4..CH7 never produce a button with the default bindings.
         channels[3] = 0xFFFF;
         channels[4] = 0xFFFF;
         channels[5] = 0xFFFF;
         channels[6] = 0xFFFF;
         channels[7] = 0;
         channels[8] = 0;
-        Check(SteeringMath.RawToButtons(channels) == 0, "CH4..CH7 do not map to G920 buttons");
+        Check(SteeringMath.RawToButtons(channels) == 0, "CH4..CH7 do not map to G920 buttons by default");
+
+        var defaults = ButtonBinding.CreateDefaults();
+        Check(defaults.Count == 2, "defaults bind exactly the two shift paddles");
+        Check(defaults.Any(b => b.Button == 6 && b.Channel == 7 && !b.Invert && b.Threshold == 32768),
+            "default binding: button 6 (left paddle) <- CH8 (index 7)");
+        Check(defaults.Any(b => b.Button == 5 && b.Channel == 8 && !b.Invert && b.Threshold == 32768),
+            "default binding: button 5 (right paddle) <- CH9 (index 8)");
+    }
+
+    private static void TestConfigurableButtonBindings()
+    {
+        ushort[] channels =
+        {
+            0,      // CH1
+            0,      // CH2
+            0,      // CH3
+            0xFFFF, // CH4
+            0,      // CH5 (used active-low below)
+            10000,  // CH6
+            9999,   // CH7
+            0,      // CH8
+            32768   // CH9
+        };
+
+        var bindings = new List<ButtonBinding>
+        {
+            new() { Button = 1, Channel = 3 },
+            new() { Button = 2, Channel = 4, Invert = true },
+            new() { Button = 3, Channel = 5, Threshold = 10000 },
+            new() { Button = 4, Channel = 6, Threshold = 10000 },
+            new() { Button = 5, Channel = 7, Invert = true },
+            new() { Button = 6, Channel = 3 },
+            new() { Button = 7, Channel = 4, Invert = false },
+            new() { Button = 8, Channel = 8, Threshold = 32769 },
+            new() { Button = 19, Channel = 8, Threshold = 32768 }
+        };
+
+        uint mask = SteeringMath.RawToButtons(channels, bindings);
+        Check(mask == 0x00040037,
+            $"custom button bindings map any button with invert/threshold (got 0x{mask:X8})");
+    }
+
+    private static void TestAllG920Buttons()
+    {
+        ushort[] high = { 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF };
+        var all = new List<ButtonBinding>();
+        for (int button = 1; button <= WheelProtocol.ButtonCount; button++)
+        {
+            all.Add(new ButtonBinding { Button = button, Channel = (button - 1) % WheelProtocol.ChannelCount });
+        }
+
+        Check(SteeringMath.RawToButtons(high, all) == WheelProtocol.ButtonMask,
+            "all 19 G920 buttons can be bound and pressed together");
+
+        ushort[] single = new ushort[9];
+        single[0] = 0x8000;
+        var highest = new[] { new ButtonBinding { Button = 19, Channel = 0, Threshold = 0x8000 } };
+        Check(SteeringMath.RawToButtons(single, highest) == 0x00040000,
+            "G920 button 19 maps to bit 18 (DirectInput button 18)");
+
+        Check(SteeringMath.RawToButtons(new ushort[9], all) == 0,
+            "all low channels release all bound buttons");
+
+        Check(SteeringMath.RawToButtons(high, Array.Empty<ButtonBinding>()) == 0,
+            "no bindings leave every button released");
+    }
+
+    private static void TestButtonBindingNormalization()
+    {
+        var raw = new List<ButtonBinding>
+        {
+            new() { Button = 0, Channel = 1 },
+            new() { Button = 20, Channel = 1 },
+            new() { Button = 4, Channel = 9 },
+            new() { Button = 4, Channel = -1 },
+            new() { Button = 4, Channel = 3, Threshold = 0 },
+            new() { Button = 4, Channel = 4 },
+            new() { Button = 19, Channel = 8, Invert = true, Threshold = 70000 }
+        };
+
+        List<ButtonBinding> normalized = ButtonBinding.NormalizeList(raw);
+        Check(normalized.Count == 2, "normalization drops invalid and duplicate bindings");
+        Check(normalized[0].Button == 4 && normalized[0].Channel == 3 && normalized[0].Threshold == 1,
+            "normalization keeps the first duplicate and clamps threshold low");
+        Check(normalized[1].Button == 19 && normalized[1].Channel == 8 &&
+              normalized[1].Invert && normalized[1].Threshold == 65535,
+            "normalization sorts buttons and clamps threshold high");
+        Check(ButtonBinding.NormalizeList(null).Count == 0, "normalizing null yields no bindings");
     }
 
     private static void TestFailsafeWindow()

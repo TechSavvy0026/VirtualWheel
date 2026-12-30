@@ -42,28 +42,52 @@ internal static class SteeringMath
     }
 
     /// <summary>
-    /// Maps the firmware's shift channels to G920 paddle button bits:
-    /// CH8 (downshift) -> bit 5 = DI button 6 (left paddle / LB),
-    /// CH9 (upshift)   -> bit 4 = DI button 5 (right paddle / RB).
-    /// Other button bits stay 0.
+    /// Maps the supplied button bindings to the 19-bit G920 button mask
+    /// (bit 0 = G920 button 1 = DirectInput button 0).
+    ///
+    /// Each binding selects an iBus channel, optionally treats it as active-low
+    /// (Invert), and presses the button when the resulting value reaches its
+    /// Threshold. Several buttons may share a channel. Buttons without a
+    /// binding, and bindings with out-of-range values, stay released.
     /// </summary>
-    public static uint RawToButtons(ReadOnlySpan<ushort> channels)
+    public static uint RawToButtons(ReadOnlySpan<ushort> channels, IReadOnlyList<ButtonBinding> bindings)
     {
         uint buttons = 0;
 
-        if (channels.Length > WheelProtocol.DownshiftChannelIndex &&
-            channels[WheelProtocol.DownshiftChannelIndex] >= WheelProtocol.ButtonPressedThreshold)
+        for (int i = 0; i < bindings.Count; i++)
         {
-            buttons |= 1u << WheelProtocol.DownshiftButtonBit;
+            ButtonBinding? binding = bindings[i];
+            if (binding == null)
+            {
+                continue;
+            }
+
+            int bit = binding.Button - 1;
+            int channelIndex = binding.Channel;
+            if (bit < 0 || bit >= WheelProtocol.ButtonCount ||
+                channelIndex < 0 || channelIndex >= channels.Length)
+            {
+                continue;
+            }
+
+            int value = binding.Invert ? 65535 - channels[channelIndex] : channels[channelIndex];
+            if (value >= binding.Threshold)
+            {
+                buttons |= 1u << bit;
+            }
         }
 
-        if (channels.Length > WheelProtocol.UpshiftChannelIndex &&
-            channels[WheelProtocol.UpshiftChannelIndex] >= WheelProtocol.ButtonPressedThreshold)
-        {
-            buttons |= 1u << WheelProtocol.UpshiftButtonBit;
-        }
+        return buttons & WheelProtocol.ButtonMask;
+    }
 
-        return buttons;
+    /// <summary>
+    /// Default mapping used by the included firmware: CH8 (downshift) -> G920
+    /// button 6 (left paddle), CH9 (upshift) -> G920 button 5 (right paddle),
+    /// pressed when raw >= 32768.
+    /// </summary>
+    public static uint RawToButtons(ReadOnlySpan<ushort> channels)
+    {
+        return RawToButtons(channels, ButtonBinding.CreateDefaults());
     }
 
     /// <summary>

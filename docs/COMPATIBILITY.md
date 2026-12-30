@@ -22,9 +22,11 @@ available).
   - Four axes: X steering (16-bit, 0..65535, centre 32767), Y accelerator
     (8-bit, `0xFF` released .. `0x00` pressed), Z brake (8-bit, same), Rz
     clutch (8-bit, same; released `0xFF` when no clutch channel is configured).
-  - One 4-bit hat switch (always null `0x0F`), 19 buttons (only button 5 =
-    upshift/right paddle and button 6 = downshift/left paddle are ever
-    pressed), and a vendor data byte (always `0x07`).
+  - One 4-bit hat switch (always null `0x0F`), 19 buttons (all 19 can be bound
+    through the client's **Buttons...** dialog or `ButtonBindings`; by default
+    only button 5 = upshift/right paddle and button 6 = downshift/left paddle
+    are bound, and unbound buttons stay released), and a vendor data byte
+    (always `0x07`).
 - The descriptor also declares two vendor top-level collections that a real
   G920 has: Report ID `0x11` (vendor page `0xFF43`, usage `0x0602`, 19-byte
   payload) and Report ID `0x12` (`0xFF43`, usage `0x0604`, 63-byte payload).
@@ -65,7 +67,7 @@ G920 produces on Windows):
 | Generic Desktop Z (`0x32`), 8-bit | `GUID_RzAxis` | `Brake` | yes, HID Z is reported as DirectInput Rz for this descriptor |
 | Generic Desktop Rz (`0x35`), 8-bit | `GUID_Slider` (Slider[0]) | `Clutch` | optional clutch channel, released by default |
 | Hat switch (`0x39`) | POV | `Hat Switch` | always centred (`-1` in Vortice); no hat mapping |
-| Buttons 1..19 | Buttons 0..18 | `Button 0` .. `Button 18` | 1:1; upshift = DirectInput button 5, downshift = button 6 |
+| Buttons 1..19 | Buttons 0..18 | `Button 0` .. `Button 18` | 1:1; by default upshift = DirectInput button 5 (G920 button 5), downshift = button 6 (G920 button 6); any G920 button N appears as DirectInput button N-1 and can be bound in the client |
 
 This Rz/Slider naming can look surprising, but it is exactly what DirectInput
 derives from the real G920 report descriptor and is not a bug. In games that
@@ -160,13 +162,21 @@ The intended setup is:
 - **Clutch (HID Rz / DirectInput Slider):** disabled by default; set
   `ClutchChannel` in `settings.json` to a spare channel (for example CH4) if
   you want one.
-- **Shift paddles (buttons 6/5):** CH8 downshift -> G920 button 6 (left
-  paddle), CH9 upshift -> G920 button 5 (right paddle).
+- **Shift paddles (buttons 6/5 by default):** CH8 downshift -> G920 button 6
+  (left paddle), CH9 upshift -> G920 button 5 (right paddle).
+- **Any of the 19 G920 buttons:** open **Buttons...** in the client (or edit
+  `ButtonBindings` in `settings.json`) to bind any G920 button to any iBus
+  channel CH1..CH9, with optional active-low inversion and threshold. Several
+  buttons can share a channel; unbound buttons stay released. This is intended
+  for other firmware/projects that send buttons or switches on different iBus
+  channels (for example CH4-CH7). The client's own test firmware only sends
+  shift triggers on CH8/CH9, so buttons bound to other channels stay released
+  until a firmware drives those channels.
 - **CH4-CH7** are not extra G920 axes. They can still be selected as the
-  source for steering, accelerator, brake or clutch in `settings.json`.
-- **Everything else** (keyboard actions, hat, other buttons, camera, menus)
-  stays on the keyboard/other devices; the game reads the keyboard directly,
-  exactly as before.
+  source for steering, accelerator, brake, clutch or any bound button.
+- **Everything else** (keyboard actions, hat, any unbound buttons, camera,
+  menus) stays on the keyboard/other devices; the game reads the keyboard
+  directly, exactly as before.
 
 Things to keep in mind:
 
@@ -174,10 +184,12 @@ Things to keep in mind:
   mapped pedals/buttons, press `W`/`Up` for throttle, etc.). That is the target
   use case.
 - Some games detect a wheel and switch the whole control scheme to the wheel,
-  or assign a default G920 button layout. Our active controls are steering
-  (X), accelerator (Y), brake (Rz in DirectInput), optional clutch (Slider),
-  upshift (button 5) and downshift (button 6); the hat and the other 17
-  buttons stay released. Bind any other action (handbrake, camera, menus) to
+  or assign a default G920 button layout. Out of the box our active controls
+  are steering (X), accelerator (Y), brake (Rz in DirectInput), optional clutch
+  (Slider), upshift (button 5) and downshift (button 6); the hat and the other
+  17 buttons stay released. You can bind any of the other 17 G920 buttons to
+  an iBus channel in the client's **Buttons...** dialog if your firmware
+  provides one; otherwise bind any other action (handbrake, camera, menus) to
   the keyboard or a second device.
 - If a game shows pedals reversed, do not invert them in the game blindly:
   the G920 pedal bytes are already inverted by the client so DirectInput values
@@ -202,9 +214,10 @@ Things to keep in mind:
 - The client reads the same COM port settings as the old profile (COM6,
   115200 8N1), the same steering channel (CH1 / zero-based 0) and the same
   invert setting (`InvertSteering: true`), plus a 500 ms failsafe to neutral.
-  CH2/CH3 map to accelerator/brake, CH8/CH9 to the two G920 paddles; CH4-CH7
-  are optional source channels only, and the old profile's per-axis
-  deadband/expo/min-max curves are not applied.
+  CH2/CH3 map to accelerator/brake, and by default CH8/CH9 map to the two G920
+  paddles (buttons 6/5); `ButtonBindings` can map any of the 19 G920 buttons to
+  any channel. CH4-CH7 are optional source channels only, and the old
+  profile's per-axis deadband/expo/min-max curves are not applied.
 - Firmware features (gyro calibration, steering reset button on D2, game
   limit modes selected by the mode pins, gear shifting inputs) keep working
   unchanged because CH1 is consumed exactly as the firmware sends it.
@@ -249,12 +262,14 @@ General test recipe:
 
 1. `joy.cpl` -> select **Logitech G920 Driving Force Racing Wheel USB** and
    confirm the axes and buttons move (X steering, Y accelerator, Rz brake,
-   Slider clutch, buttons 6/5 for downshift/upshift).
+   Slider clutch, and by default buttons 6/5 for downshift/upshift; check any
+   custom bindings you made in **Buttons...** there too).
 2. Start the game, open controller settings, and see whether a G920/Logitech
    wheel appears or can be selected.
 3. If manual binding is available: steering = X, throttle = Y, brake = Rz,
-   clutch = Slider, downshift = button 6, upshift = button 5; keep any
-   unmapped actions on keyboard keys.
+   clutch = Slider, and by default downshift = button 6, upshift = button 5
+   (or the buttons you assigned in **Buttons...**); keep any unmapped actions
+   on keyboard keys.
 4. If Forza will not launch: switch test signing off (`bcdedit /set
    testsigning off`), reboot, re-check `joy.cpl`, then try again.
 5. If the game ignores the device, does not list it, or only offers XInput,

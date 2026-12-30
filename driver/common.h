@@ -49,8 +49,10 @@ Abstract:
         above are accepted and ignored (vendor traffic from games). Report
         0x12 (64 bytes including ID) is ignored and accepted.
 
-    CH8 (downshift) maps to G920 button 6 (left paddle, DI bit 5) and CH9
-    (upshift) maps to G920 button 5 (right paddle, DI bit 4). The hat is
+    By default CH8 (downshift) maps to G920 button 6 (left paddle, DI bit 5)
+    and CH9 (upshift) maps to G920 button 5 (right paddle, DI bit 4). The
+    client can bind any of the 19 G920 buttons to any iBus channel in its
+    settings; the driver simply carries the 19-bit button mask. The hat is
     always null.
 
     Keyboard controls are NOT part of this device. The game keeps reading

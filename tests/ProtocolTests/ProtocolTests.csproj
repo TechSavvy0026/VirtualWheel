@@ -10,6 +10,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="..\..\client\ButtonBinding.cs" Link="ButtonBinding.cs" />
     <Compile Include="..\..\client\IbusReader.cs" Link="IbusReader.cs" />
     <Compile Include="..\..\client\SteeringMath.cs" Link="SteeringMath.cs" />
     <Compile Include="..\..\client\WheelProtocol.cs" Link="WheelProtocol.cs" />

@@ -120,8 +120,9 @@ Defaults (from `AppSettings`):
 | Y accelerator, 8-bit pedal | CH2 (index 1) | `ThrottleChannel` | `InvertThrottle` (default `false`) | logical `raw`, then `AxisToG920Pedal` |
 | Z brake, 8-bit pedal | CH3 (index 2) | `BrakeChannel` | `InvertBrake` (default `false`) | logical `raw`, then `AxisToG920Pedal` |
 | Rz clutch, 8-bit pedal | disabled (`ClutchChannel = -1`) | `ClutchChannel` (0..8 or -1) | `InvertClutch` (default `false`) | logical `0` (released) when disabled; otherwise `raw`, then `AxisToG920Pedal` |
-| Button 6 (DI bit 5, left paddle) | CH8 (index 7) | fixed | n/a | pressed when raw `>= 32768` |
-| Button 5 (DI bit 4, right paddle) | CH9 (index 8) | fixed | n/a | pressed when raw `>= 32768` |
+| Button 6 (DI bit 5, left paddle), default | CH8 (index 7) | `ButtonBindings` entry | per-binding `Invert` (default `false`) | pressed when effective value `>= Threshold` (default 32768) |
+| Button 5 (DI bit 4, right paddle), default | CH9 (index 8) | `ButtonBindings` entry | per-binding `Invert` (default `false`) | pressed when effective value `>= Threshold` (default 32768) |
+| Any other G920 button 1..19 | unbound by default | `ButtonBindings` entry `{ Button, Channel, Invert, Threshold }` | per-binding `Invert` | `(not bound)` stays released; bound buttons use any channel 0..8 and default threshold 32768 |
 | Hat | - | fixed | n/a | always `0x0F` (null) |
 
 - The default `InvertSteering = true` mirrors the live vJoySerialFeeder profile
@@ -141,10 +142,26 @@ Defaults (from `AppSettings`):
 - Clutch is disabled by default: logical value 0 -> raw pedal byte `0xFF`
   (released). To use a spare channel (for example CH4), set
   `"ClutchChannel": 3` in `settings.json` and restart.
-- CH8/CH9 become G920 button bits 5/6 (19-bit button mask bits; DirectInput
-  button 6 and button 5) when the channel is `>= 32768`
-  (`SteeringMath.RawToButtons`); the firmware sends `0` or `65535`. All other
-  button bits stay 0.
+- Any of the 19 G920 buttons can be mapped to any iBus channel by
+  `ButtonBindings` (`client/ButtonBinding.cs`, `AppSettings.Normalize`):
+  - `Button` 1..19 (G920/DirectInput 1-based numbering; bit index is
+    `Button - 1`, DirectInput reports it 0-based as button `Button - 1`).
+  - `Channel` 0..8 (CH1..CH9).
+  - `Invert` = active-low: effective value is `65535 - raw`; otherwise `raw`.
+  - `Threshold` 1..65535 (default 32768): pressed when
+    `effective >= Threshold`.
+  - Multiple entries may share a channel; each button has at most one
+    binding (invalid buttons/channels are dropped, first duplicate per button
+    wins, threshold is clamped, entries are sorted by button).
+  - `ButtonBinding.CreateDefaults()` gives CH8 -> button 6 and CH9 -> button 5,
+    both not inverted with threshold 32768. Missing `ButtonBindings` in an old
+    settings file falls back to those defaults; `"ButtonBindings": []` leaves
+    every button released.
+  - `SteeringMath.RawToButtons(ReadOnlySpan<ushort>, IReadOnlyList<ButtonBinding>)`
+    builds the 19-bit mask; the parameterless overload uses the defaults. The
+    client and `ProtocolTests` share the same code. `WheelBridge` keeps a
+    volatile immutable array snapshot; `SetButtonBindings` swaps it so changes
+    from the Buttons dialog apply on the next frame without restarting.
 - Default channel indices can be overridden per source in `settings.json`
   (0..8); the client does not reshape the values.
 - Old generic-profile keys (`RxChannel`, `RyChannel`, `RzChannel`,
@@ -214,7 +231,7 @@ Contents (both hives):
 | `Axes\2` | default `Accelerator`, `Attributes = 00 00 00 00 01 00 31 00` |
 | `Axes\5` | default `Brake`, `Attributes = 00 00 00 00 01 00 32 00` |
 | `Axes\6` | default `Clutch`, `Attributes = 00 00 00 00 01 00 35 00` |
-| `Buttons\0` .. `Buttons\17` | `Attributes = 02 80 00 00` |
+| `Buttons\0` .. `Buttons\18` | `Attributes = 02 80 00 00` (all 19 G920 buttons) |
 
 - No `OEMForceFeedback` key and no FFB-related values are written.
 - The installer only creates the key when it is absent, or completes a bare
@@ -233,8 +250,9 @@ Contents (both hives):
   - HID Generic Desktop Rz (`0x35`, 8-bit pedal) -> `GUID_Slider` (Slider[0])
     "Clutch"
   - HID Hat switch -> POV (always centered; `-1` in Vortice)
-  - HID buttons 1..19 -> DirectInput buttons 0..18 (1:1); shift paddles are
-    buttons 6 (downshift, left) and 5 (upshift, right).
+  - HID buttons 1..19 -> DirectInput buttons 0..18 (1:1); by default shift
+    paddles are buttons 6 (downshift, left) and 5 (upshift, right), and any
+    other button can be enabled through `ButtonBindings`.
   This is DirectInput's normal mapping for the real G920 descriptor, not a
   mismatch in the driver.
 
@@ -291,7 +309,7 @@ buffer already starts with the Report ID byte (`01 ...`); there is no extra
 | Offset | Size | Field | Live source |
 | --- | --- | --- | --- |
 | 0 | 1 | Report ID = `0x01` | fixed |
-| 1..3 | 3 | packed little-endian 24 bits: bits 0..3 hat (`0x0F` = null), bits 4..22 buttons 1..19, bit 23 constant 0 | hat always `0x0F`; buttons only bits 5 (CH8 downshift = button 6) and 4 (CH9 upshift = button 5) can be set |
+| 1..3 | 3 | packed little-endian 24 bits: bits 0..3 hat (`0x0F` = null), bits 4..22 buttons 1..19, bit 23 constant 0 | hat always `0x0F`; buttons 1..19 set from `SteeringMath.RawToButtons` for the configured `ButtonBindings` (defaults: bit 5 = CH8 downshift/button 6, bit 4 = CH9 upshift/button 5) |
 | 4..5 | 2 | X steering, little-endian | CH1, 16-bit, default inverted, centre 32767 |
 | 6 | 1 | Y accelerator, raw G920 8-bit inverted pedal | CH2 logical 0..65535 -> `0xFF` released .. `0x00` pressed |
 | 7 | 1 | Z brake, raw G920 8-bit inverted pedal | CH3 |
@@ -501,9 +519,27 @@ still enumerated and the client still received Arduino frames.
     warning label.
   - Controls: COM port combo (editable, lists `SerialPort.GetPortNames()` plus
     the configured port), Refresh, Connect/Disconnect toggle, "Invert
-    steering direction" checkbox, "Start with Windows" checkbox. The startup
-    checkbox creates/removes the `AutoStart` shortcut, shows a warning and
-    reverts on failure, and logs the change. When started with `--minimized`
+    steering direction" checkbox, "Start with Windows" checkbox, and
+    **Buttons...**. The startup checkbox creates/removes the `AutoStart`
+    shortcut, shows a warning and reverts on failure, and logs the change.
+    **Buttons...** opens `ButtonBindingsForm` (modal, centred on the main
+    window):
+    - 19 rows (G920 buttons 1..19; buttons 5/6 labelled right/left paddle),
+      each with a channel dropdown `(not bound)`/`CH1`..`CH9`, an Active low
+      checkbox, a Threshold numeric box (1..65535, default 32768) and a Live
+      label (`unbound`, `released`, `pressed`; 100 ms WinForms timer reading
+      `BridgeSnapshot.OutputButtons` from the bridge). Channel/invert/threshold
+      controls are disabled while a row is unbound.
+    - **Reset defaults** fills the two default paddle bindings; **Clear all**
+      sets every row to `(not bound)`; **OK** normalizes the rows and returns
+      them; **Cancel** discards edits.
+    - On OK, `MainForm` normalizes the result, calls
+      `WheelBridge.SetButtonBindings`, refreshes the axis tooltip, logs
+      `Button bindings updated: ...` and saves `settings.json` immediately (in
+      addition to the normal save on exit).
+    - The axis-meter tooltip describes the active channel sources and the
+      current button bindings (e.g. `buttons: CH8->button 6, CH9->button 5`).
+    When started with `--minimized`
     the constructor sets `ShowInTaskbar=false` (if `MinimizeToTray`) and
     `WindowState=Minimized`, then `OnShown` hides the window without the
     "still running" balloon; the tray icon and bridge run normally.
@@ -520,8 +556,9 @@ still enumerated and the client still received Arduino frames.
 - **`WheelBridge.cs`**: one background worker thread (`IsBackground = true`)
   owns both the `SerialPort` and the `HidWheelDevice`:
   - Snapshots shared fields (`_desiredSerial`, `_portName`, `_baudRate`,
-    `_invert`, steering/throttle/brake/clutch channel indices and per-axis
-    invert flags, `_failsafeMs`); publishes an immutable `BridgeSnapshot`
+    `_invert`, steering/throttle/brake/clutch channel indices, per-axis invert
+    flags, `_failsafeMs` and the volatile `_buttonBindings` array); publishes
+    an immutable `BridgeSnapshot`
     (including live steering, throttle, brake, clutch and buttons values)
     under a lock and logs via `ConcurrentQueue<string>`.
   - Opens the port with `SerialPort(port, baud, None, 8, One)`, no
@@ -534,7 +571,8 @@ still enumerated and the client still received Arduino frames.
     X (default CH1, optional invert), configured throttle channel to logical Y
     (default CH2), configured brake channel to logical Z (default CH3), the
     configured clutch channel to logical Rz if `ClutchChannel >= 0` (otherwise
-    logical 0), and CH8/CH9 to button bits 5/4. When the stream is stale
+    logical 0), and maps buttons with `SteeringMath.RawToButtons(channels,
+    buttonBindingsSnapshot)` using the current binding snapshot. When the stream is stale
     (failsafe) or no frames have arrived it uses the neutral state (X centre
     32767, logical pedals 0, buttons 0). Builds a 20-byte control report with
     `WheelReport.BuildControlReport` and opens HID lazily via
@@ -594,15 +632,18 @@ still enumerated and the client still received Arduino frames.
 - **`AppSettings.cs`**: JSON (case-insensitive read, comments/trailing commas
   tolerated) at `%LocalAppData%\VirtualWheel\settings.json`; missing/corrupt
   files fall back to defaults; values are normalised (port non-empty, source
-  channel indices 0..8, `ClutchChannel` -1 or 0..8, failsafe 100..10000 ms).
+  channel indices 0..8, `ClutchChannel` -1 or 0..8, `ButtonBindings` via
+  `ButtonBinding.NormalizeList`, failsafe 100..10000 ms).
   Settings: `ComPort`, `BaudRate`, `SteeringChannel`, `InvertSteering`,
   `ThrottleChannel`, `BrakeChannel`, `ClutchChannel`, `InvertThrottle`,
-  `InvertBrake`, `InvertClutch`, `FailsafeMs`, `AutoConnect`,
-  `MinimizeToTray`. Channel mapping and non-steering invert flags are read at
-  startup; the UI edits port and steering invert. Unknown/old properties are
-  ignored by `System.Text.Json`.
-- **`IbusReader.cs`, `SteeringMath.cs`, `WheelReport.cs`,
-  `WheelProtocol.cs`**: pure logic, linked into `tests/ProtocolTests`.
+  `InvertBrake`, `InvertClutch`, `ButtonBindings`, `FailsafeMs`,
+  `AutoConnect`, `MinimizeToTray`. Channel mapping and non-steering invert
+  flags are read at startup; the UI edits port, steering invert and button
+  bindings (the Buttons dialog updates the live binding snapshot and saves
+  immediately). Unknown/old properties are ignored by `System.Text.Json`.
+- **`IbusReader.cs`, `SteeringMath.cs`, `ButtonBinding.cs`,
+  `WheelReport.cs`, `WheelProtocol.cs`**: pure logic, linked into
+  `tests/ProtocolTests`.
   `WheelState` holds steering (16-bit), logical throttle/brake/clutch
   (16-bit, 0 = released), the 19-bit button mask and the hat byte;
   `WheelReport.BuildStatePayload` packs them into the 9-byte G920 payload and

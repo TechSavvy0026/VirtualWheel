@@ -96,8 +96,9 @@ dotnet run --project tests\ProtocolTests -c Release
   parser (split reads, garbage, bad checksum, truncated frame, back-to-back
   frames), the 9-byte G920 state payload, the 10-byte input report and 20-byte
   control report layouts, steering invert mapping, 8-bit inverted pedal
-  mapping, the G920 shift-paddle button bits (5 and 6) and the failsafe
-  window. It exits with code 0 and prints `ALL TESTS PASSED`.
+  mapping, the G920 buttons (default Shift-paddle bits 5 and 6, binding any
+  of the 19 buttons, shared channels, active-low/threshold, normalization) and
+  the failsafe window. It exits with code 0 and prints `ALL TESTS PASSED`.
 
 ## 3. Build the driver
 
@@ -270,8 +271,8 @@ HKCU\SYSTEM\CurrentControlSet\Control\MediaProperties\PrivateProperties\Joystick
 with `OEMName = Logitech G920 Driving Force Racing Wheel USB`, `OEMData = 43
 00 08 10 12 00 00 00` (driving device), `Version = 1`, the ownership marker
 `VirtualWheel = 1`, axes `Axes\0` (Wheel), `Axes\2` (Accelerator), `Axes\5`
-(Brake), `Axes\6` (Clutch) and `Buttons\0..17`. No `OEMForceFeedback` key is
-written.
+(Brake), `Axes\6` (Clutch) and `Buttons\0..18` (all 19 G920 buttons). No
+`OEMForceFeedback` key is written.
 
 Rules the script follows:
 
@@ -383,9 +384,11 @@ Manual checks:
   written, the HID product string **G920 Driving Force Racing Wheel for Xbox
   One** appears). Open Properties -> Test: X (Wheel) follows the wheel; Y
   (Accelerator) and Rz (Brake) follow the pedals; Slider (Clutch) stays at its
-  released end unless `ClutchChannel` is configured; buttons 6 and 5 light when
-  CH8/CH9 shift joysticks are pushed. If serial frames stop while the client
-  is still connected the device stays visible and neutral (X centred, pedals
+  released end unless `ClutchChannel` is configured; by default buttons 6 and 5
+  light when CH8/CH9 shift joysticks are pushed (use **Buttons...** in the
+  client to bind any of the 19 buttons to any channel). If serial frames stop
+  while the client is still connected the device stays visible and neutral
+  (X centred, pedals
   released, no buttons). Clicking Disconnect or closing the client makes the
   wheel disappear from `joy.cpl`/games again. Note that Windows' DirectInput
   test tab may label axes by their DirectInput names: X/axis 1 = steering,
@@ -397,9 +400,11 @@ Manual checks:
   "Arduino serial" turns green once frames arrive (rate around 100 Hz), then
   turn the wheel: the status bar and `joy.cpl` X axis should follow. The
   coloured axis meters show live X steering, Y accelerator, Z brake and Rz
-  clutch values; the line below also shows the button bitmask (`0x0020` =
-  downshift/paddle left, `0x0010` = upshift/paddle right). While disconnected
-  the HID line shows "Hidden - virtual wheel not detected by games" in grey.
+  clutch values; the line below also shows the 19-bit button bitmask (with the
+  default bindings `0x0020` = button 6 downshift/paddle left, `0x0010` =
+  button 5 upshift/paddle right; other bits appear for custom bindings, up to
+  `0x40000` for button 19). While disconnected the HID line shows "Hidden -
+  virtual wheel not detected by games" in grey.
 
 ## 5. Running the client
 
@@ -431,20 +436,39 @@ Manual checks:
    by default; buttons 6/5 = CH8 downshift (left paddle) / CH9 upshift (right
    paddle). CH4-CH7 are **not** separate G920 axes because the real G920
    descriptor has no Rx/Ry/Slider; they can still be chosen as the source for
-   steering, accelerator, brake or clutch in `%LocalAppData%\VirtualWheel\settings.json`
-   by setting `SteeringChannel`, `ThrottleChannel`, `BrakeChannel`,
-   `ClutchChannel` (0-based 0..8; `ClutchChannel:-1` disables the clutch) and
+   steering, accelerator, brake, clutch or buttons in
+   `%LocalAppData%\VirtualWheel\settings.json` by setting `SteeringChannel`,
+   `ThrottleChannel`, `BrakeChannel`, `ClutchChannel` (0-based 0..8;
+   `ClutchChannel:-1` disables the clutch), `ButtonBindings` (see below) and
    optionally `InvertSteering`, `InvertThrottle`, `InvertBrake`,
    `InvertClutch`; restart the client after editing. Deadband/expo/curve
    shaping is not implemented.
-6. Minimizing hides the window to the notification area; double-click the
+6. **Bind all 19 G920 buttons:** click **Buttons...** to open the
+   **G920 Button Bindings** dialog. Each of the 19 buttons (G920 button N =
+   DirectInput button N-1; buttons 5/6 are marked as the right/left paddles)
+   can be set to `(not bound)` or to any iBus channel `CH1..CH9`, with an
+   **Active low** checkbox (invert the raw channel; press when
+   `65535 - raw >= Threshold`) and a **Threshold** (1..65535, default 32768;
+   without inversion press when `raw >= Threshold`). Several buttons may share
+   one channel, and unbound buttons always stay released. The **Live** column
+   shows `pressed`/`released` (or `unbound`) from the current output state.
+   **Reset defaults** restores CH8 -> button 6 and CH9 -> button 5 (not
+   inverted, threshold 32768); **Clear all** unbinds every button. **OK**
+   applies the bindings on the next serial frame, saves them immediately and
+   logs the list; **Cancel** discards the edits. The same list is stored as
+   `ButtonBindings` in `%LocalAppData%\VirtualWheel\settings.json`, e.g.
+   `{ "Button": 1, "Channel": 3, "Invert": true, "Threshold": 32768 }` binds
+   G920 button 1 to CH4 active-low. Settings files from older versions without
+   `ButtonBindings` keep the two default paddle bindings.
+7. Minimizing hides the window to the notification area; double-click the
    tray icon to restore. Use the tray menu -> **Exit** to quit. Closing the
-   window also exits. Settings (port, steering invert) are saved on exit.
+   window also exits. Settings (port, steering invert, button bindings) are
+   saved on exit and whenever you press OK in the Buttons dialog.
    **Disconnect** or exiting tells the helper service to disable the virtual
    wheel: games/DirectInput stop detecting it until the client connects and
    receives live frames again. If the client crashes or is killed, the helper
    sees the pipe close and disables the device as well.
-7. Tick **Start with Windows** to launch the client automatically at sign-in.
+8. Tick **Start with Windows** to launch the client automatically at sign-in.
    It creates a per-user shortcut named `G920 Virtual Racing Wheel.lnk` in
    `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup` whose target is
    the client exe and whose arguments are `--minimized`. With
@@ -452,12 +476,14 @@ Manual checks:
    area; with it false the window starts minimized in the taskbar. Untick the
    checkbox to remove the shortcut. No administrator rights are needed. To
    test it immediately, launch that shortcut from the Startup folder.
-8. In the game, look for **Logitech G920 Driving Force Racing Wheel USB**
+9. In the game, look for **Logitech G920 Driving Force Racing Wheel USB**
    (or the G920 entry if the game has a predefined profile). If manual
    binding is available: steering = X, throttle = Y, brake = Rz, clutch =
-   Slider (only if you configured `ClutchChannel`), upshift = button 5, downshift
-   = button 6. Any action not mapped here (hat, other buttons, keyboard keys)
-   still comes from the keyboard. See [COMPATIBILITY.md](COMPATIBILITY.md).
+   Slider (only if you configured `ClutchChannel`), and by default upshift =
+   button 5, downshift = button 6. If you changed **Buttons...**, bind the
+   game to the G920 button numbers you assigned there. Any action not mapped
+   here (the hat and any unbound buttons) still comes from the keyboard. See
+   [COMPATIBILITY.md](COMPATIBILITY.md).
 
 ### Forza / games that reject test signing
 
@@ -612,7 +638,8 @@ optional `crash.log`) can be deleted manually afterwards.
 | Accelerator, brake or clutch moves the wrong way | Set `InvertThrottle`, `InvertBrake` or `InvertClutch` to `true` in `%LocalAppData%\VirtualWheel\settings.json` and restart the client. The client already converts logical pedal values to the G920's inverted 8-bit raw byte, so DirectInput values rise when a pedal is pressed; check in `joy.cpl` before changing game-side inversion. |
 | Clutch stays released / Slider axis never moves | Expected by default: `ClutchChannel` is `-1` (disabled). Set `"ClutchChannel": 3` (for CH4) or another 0..8 channel in `settings.json` and restart. CH2/CH3 are already used by accelerator/brake by default. |
 | Y or Z follows the wrong channel | Edit `ThrottleChannel` (default 1 = CH2) or `BrakeChannel` (2 = CH3) in `settings.json` and restart. Channels are 0-based, 0..8. To use CH4-CH7 as an extra source, point one of `SteeringChannel`, `ThrottleChannel`, `BrakeChannel` or `ClutchChannel` at it - they are not exposed as separate G920 axes. |
-| Shift paddles do not press buttons | CH8/CH9 map to G920 buttons 6/5 when their raw value is >= 32768 (the firmware sends 0 or 65535). Check the client window's `Buttons:` bitmask (`0x0020` downshift/left paddle, `0x0010` upshift/right paddle); if it stays 0 the firmware is not triggering the shift threshold on the joystick Y pins. In DirectInput the buttons are numbered 0-based, so button 6 = index 5 and button 5 = index 4. |
+| Shift paddles do not press buttons | By default CH8/CH9 map to G920 buttons 6/5 when their raw value is >= 32768 (the firmware sends 0 or 65535). Open **Buttons...** and check buttons 6 and 5 are bound to CH8/CH9 (or **Reset defaults**); the dialog's **Live** column shows whether each button sees the channel as pressed. The client's `Buttons:` bitmask should show `0x0020` downshift/left paddle and `0x0010` upshift/right paddle; if it stays 0 the firmware is not triggering the shift threshold on the joystick Y pins. In DirectInput the buttons are numbered 0-based, so G920 button 6 = DirectInput index 5 and button 5 = index 4. |
+| A custom-bound G920 button does nothing in a game | Check the button is bound in **Buttons...** (not `(not bound)`), that the serial stream is live, and that the dialog's **Live** column switches to `pressed`. Without `Active low`, the raw channel must be `>= Threshold`; with `Active low` it must be `<= 65535 - Threshold` (for threshold 32768, raw `<= 32767`). The client's `Buttons:` bitmask uses bit `N-1` for G920 button N. Remember DirectInput numbers buttons from 0, so G920 button N appears as DirectInput button N-1, and many games show buttons 1-based (matching the G920 number). If the game still does not react, bind that control manually in the game's controller settings and confirm it in `joy.cpl`. |
 | Throttle/brake/joystick inputs twitch or drift at rest | The Arduino analog pins (accelerator, brake, joystick inputs) are mapped raw with no deadzone. A floating/unconnected input or missing pull-down resistor produces noisy ADC readings. Check the FSR/joystick wiring and pull-downs; if the hardware is fine, bind the game with a small deadzone. |
 | Steering drifts or does not reach full lock | That is the firmware's gyro integration and steering limits (game-limit pins/modes), not the client: the client passes CH1 through linearly. Use the firmware reset button (D2) as before. |
 | Game does not list the wheel | See [COMPATIBILITY.md](COMPATIBILITY.md): some games only use XInput; check that the game has DirectInput wheel support and look for "Logitech G920 Driving Force Racing Wheel USB" / "G920" in its controller settings. |

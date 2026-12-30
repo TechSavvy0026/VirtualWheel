@@ -29,12 +29,14 @@ internal sealed record BridgeSnapshot(
 ///   COM6 iBus CH2  --> HID Y       accelerator (inverted 8-bit pedal)
 ///   COM6 iBus CH3  --> HID Z       brake       (inverted 8-bit pedal)
 ///   COM6 iBus CHx  --> HID Rz      clutch      (optional, disabled by default)
-///   COM6 iBus CH8  --> G920 button 6 (left paddle / downshift, DI bit 5)
-///   COM6 iBus CH9  --> G920 button 5 (right paddle / upshift, DI bit 4)
+///   COM6 iBus CHx  --> any G920 button 1..19    (configurable ButtonBindings;
+///                                                 default: CH8 -> button 6
+///                                                 left paddle, CH9 -> button 5
+///                                                 right paddle)
 ///
 /// The real G920 has no Rx, Ry or Slider axes, so CH4-CH7 are not exposed as
 /// extra joystick axes in this G920-compatible profile. CH4-CH7 can still be
-/// selected as steering/throttle/brake/clutch sources in settings.json.
+/// selected as steering/throttle/brake/clutch/button sources in settings.json.
 ///
 /// Keyboard input is deliberately untouched: games keep reading their own
 /// keyboard bindings for any action that is not mapped here.
@@ -65,6 +67,7 @@ internal sealed class WheelBridge : IDisposable
     private volatile int _failsafeMs;
     private volatile int _baudRate;
     private volatile string _portName;
+    private volatile ButtonBinding[] _buttonBindings;
 
     // Owned exclusively by the worker thread while it runs.
     private SerialPort? _port;
@@ -86,6 +89,7 @@ internal sealed class WheelBridge : IDisposable
         _failsafeMs = settings.FailsafeMs;
         _baudRate = settings.BaudRate;
         _portName = settings.ComPort;
+        _buttonBindings = ButtonBinding.NormalizeList(settings.ButtonBindings).ToArray();
 
         _snapshot = new BridgeSnapshot(
             SerialDesired: false,
@@ -192,6 +196,16 @@ internal sealed class WheelBridge : IDisposable
         _failsafeMs = Math.Clamp(failsafeMs, 100, 10000);
     }
 
+    /// <summary>
+    /// Replaces the G920 button bindings at runtime. The worker reads a fresh
+    /// immutable snapshot on its next loop iteration, so the change applies to
+    /// the next serial frame without reconnecting.
+    /// </summary>
+    public void SetButtonBindings(IEnumerable<ButtonBinding> bindings)
+    {
+        _buttonBindings = ButtonBinding.NormalizeList(bindings).ToArray();
+    }
+
     public BridgeSnapshot GetSnapshot()
     {
         lock (_snapshotLock)
@@ -274,6 +288,7 @@ internal sealed class WheelBridge : IDisposable
                 long now = Environment.TickCount64;
                 bool framesThisIteration = false;
                 int failsafeMs = _failsafeMs;
+                ButtonBinding[] buttonBindings = _buttonBindings;
 
                 // ------------------------------------------------------------
                 // Serial connection management
@@ -443,7 +458,7 @@ internal sealed class WheelBridge : IDisposable
                     outputClutch = _clutchChannel >= 0
                         ? SteeringMath.RawToAxis(channels[_clutchChannel], _invertClutch)
                         : 0;
-                    outputButtons = (int)SteeringMath.RawToButtons(channels);
+                    outputButtons = (int)SteeringMath.RawToButtons(channels, buttonBindings);
                 }
                 else
                 {

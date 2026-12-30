@@ -8,7 +8,9 @@ namespace VirtualWheelClient;
 /// (inverted), CH2 accelerator (Y), CH3 brake (Z), CH8/CH9 shift paddles
 /// (G920 buttons 6/5), 500 ms failsafe. The G920 clutch (Rz) is disabled by
 /// default (reported released); set ClutchChannel to 0..8 to use a spare iBus
-/// channel (for example 3 = CH4).
+/// channel (for example 3 = CH4). Any of the 19 G920 buttons can be bound to
+/// any iBus channel through ButtonBindings (edited in the Buttons... dialog or
+/// directly in settings.json).
 /// </summary>
 internal sealed class AppSettings
 {
@@ -38,6 +40,15 @@ internal sealed class AppSettings
 
     /// <summary>Invert the clutch input before packing.</summary>
     public bool InvertClutch { get; set; }
+
+    /// <summary>
+    /// G920 button bindings: each entry maps one G920 button (1..19) to an iBus
+    /// channel (0..8 = CH1..CH9) with an optional active-low inversion and
+    /// threshold. Defaults: button 6 (left paddle/downshift) &lt;- CH8 (index 7)
+    /// and button 5 (right paddle/upshift) &lt;- CH9 (index 8). Unbound buttons
+    /// stay released; an explicit empty array disables all button mapping.
+    /// </summary>
+    public List<ButtonBinding> ButtonBindings { get; set; } = ButtonBinding.CreateDefaults();
 
     /// <summary>Send neutral (centre steering, pedals released, no buttons) when no valid iBus frame arrived for this long.</summary>
     public int FailsafeMs { get; set; } = 500;
@@ -118,6 +129,7 @@ internal sealed class AppSettings
         {
             ClutchChannel = Math.Clamp(ClutchChannel, 0, WheelProtocol.MaxChannelIndex);
         }
+        ButtonBindings = ButtonBinding.NormalizeList(ButtonBindings ?? ButtonBinding.CreateDefaults());
         FailsafeMs = Math.Clamp(FailsafeMs, 100, 10000);
     }
 }

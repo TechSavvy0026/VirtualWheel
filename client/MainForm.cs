@@ -25,6 +25,7 @@ internal sealed class MainForm : Form
     private readonly Button _connectButton = new();
     private readonly CheckBox _invertCheck = new();
     private readonly CheckBox _startupCheck = new();
+    private readonly Button _buttonsButton = new();
     private readonly AxisPanel _axesPanel = new();
     private readonly Label _valuesLabel = new();
     private readonly Label _statsLabel = new();
@@ -48,6 +49,7 @@ internal sealed class MainForm : Form
         _invertCheck.Checked = _settings.InvertSteering;
         _startupCheck.Checked = AutoStart.IsEnabled;
         _startupCheck.CheckedChanged += (_, _) => OnStartupCheckChanged();
+        UpdateAxesToolTip();
 
         _trayIcon = CreateTrayIcon();
 
@@ -85,8 +87,8 @@ internal sealed class MainForm : Form
         AutoScaleDimensions = new SizeF(96F, 96F);
         AutoScaleMode = AutoScaleMode.Dpi;
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(760, 570);
-        MinimumSize = new Size(720, 520);
+        ClientSize = new Size(800, 570);
+        MinimumSize = new Size(760, 520);
         BackColor = SystemColors.Control;
 
         // ------------------------------------------------------------------
@@ -96,7 +98,7 @@ internal sealed class MainForm : Form
         {
             Text = "Status",
             Location = new Point(12, 10),
-            Size = new Size(736, 118),
+            Size = new Size(776, 118),
             Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
         };
 
@@ -119,7 +121,7 @@ internal sealed class MainForm : Form
         ConfigureValueLabel(_serialValue, new Point(140, 52));
 
         _failsafeLabel.Location = new Point(140, 80);
-        _failsafeLabel.Size = new Size(580, 20);
+        _failsafeLabel.Size = new Size(620, 20);
         _failsafeLabel.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
         _failsafeLabel.AutoSize = false;
         _failsafeLabel.AutoEllipsis = true;
@@ -173,20 +175,26 @@ internal sealed class MainForm : Form
         _startupCheck.Location = new Point(558, 141);
         _startupCheck.AutoSize = true;
 
+        _buttonsButton.Text = "Buttons...";
+        _buttonsButton.Location = new Point(700, 137);
+        _buttonsButton.Size = new Size(88, 27);
+        _buttonsButton.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+        _buttonsButton.Click += (_, _) => EditButtonBindings();
+
         // ------------------------------------------------------------------
         // Colored G920 axis meters (X steering, Y accelerator, Z brake, Rz clutch)
         // ------------------------------------------------------------------
         _axesPanel.Location = new Point(14, 174);
-        _axesPanel.Size = new Size(732, 64);
+        _axesPanel.Size = new Size(772, 64);
         _axesPanel.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 
         _valuesLabel.Location = new Point(14, 242);
         _valuesLabel.AutoSize = false;
-        _valuesLabel.Size = new Size(732, 42);
+        _valuesLabel.Size = new Size(772, 42);
         _valuesLabel.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
         _valuesLabel.Text = "Raw CH1: 32767   ->   Wheel X: 32767";
 
-        _statsLabel.Location = new Point(360, 244);
+        _statsLabel.Location = new Point(400, 244);
         _statsLabel.Size = new Size(386, 20);
         _statsLabel.Anchor = AnchorStyles.Top | AnchorStyles.Right;
         _statsLabel.TextAlign = ContentAlignment.MiddleRight;
@@ -203,7 +211,7 @@ internal sealed class MainForm : Form
         };
 
         _logBox.Location = new Point(14, 304);
-        _logBox.Size = new Size(732, 252);
+        _logBox.Size = new Size(772, 252);
         _logBox.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
         _logBox.Multiline = true;
         _logBox.ReadOnly = true;
@@ -219,6 +227,7 @@ internal sealed class MainForm : Form
         Controls.Add(_connectButton);
         Controls.Add(_invertCheck);
         Controls.Add(_startupCheck);
+        Controls.Add(_buttonsButton);
         Controls.Add(_axesPanel);
         Controls.Add(_valuesLabel);
         Controls.Add(_statsLabel);
@@ -334,6 +343,88 @@ internal sealed class MainForm : Form
         _bridge.SetSerialDesired(true);
     }
 
+    private void UpdateAxesToolTip()
+    {
+        string clutchSource = _bridge.ClutchChannel >= 0
+            ? $"Rz clutch=CH{_bridge.ClutchChannel + 1}"
+            : "Rz clutch=disabled (released)";
+        _toolTip.SetToolTip(
+            _axesPanel,
+            $"Axis sources: X steering=CH{_bridge.Channel + 1}, " +
+            $"Y accelerator=CH{_bridge.ThrottleChannel + 1}, " +
+            $"Z brake=CH{_bridge.BrakeChannel + 1}, {clutchSource}; " +
+            DescribeButtonBindings() + ".");
+        _toolTip.SetToolTip(
+            _buttonsButton,
+            "Choose which iBus channel drives each of the 19 Logitech G920 buttons");
+    }
+
+    private string DescribeButtonBindings()
+    {
+        List<ButtonBinding> bindings = _settings.ButtonBindings;
+        if (bindings.Count == 0)
+        {
+            return "buttons: none bound";
+        }
+
+        var parts = new List<string>();
+        foreach (ButtonBinding binding in bindings)
+        {
+            string text = $"CH{binding.Channel + 1}->button {binding.Button}";
+            if (binding.Invert)
+            {
+                text += " (active low)";
+            }
+
+            if (binding.Threshold != WheelProtocol.DefaultButtonThreshold)
+            {
+                text += $" >= {binding.Threshold}";
+            }
+
+            parts.Add(text);
+        }
+
+        return "buttons: " + string.Join(", ", parts);
+    }
+
+    private void EditButtonBindings()
+    {
+        using var dialog = new ButtonBindingsForm(
+            _settings.ButtonBindings,
+            () => _bridge.GetSnapshot().OutputButtons);
+
+        if (dialog.ShowDialog(this) != DialogResult.OK)
+        {
+            return;
+        }
+
+        _settings.ButtonBindings = ButtonBinding.NormalizeList(dialog.Result);
+        _bridge.SetButtonBindings(_settings.ButtonBindings);
+        UpdateAxesToolTip();
+
+        AppendLog(_settings.ButtonBindings.Count == 0
+            ? "Button bindings updated: all 19 G920 buttons unbound"
+            : $"Button bindings updated: {_settings.ButtonBindings.Count} of {WheelProtocol.ButtonCount} G920 buttons bound " +
+              $"({DescribeButtonBindings()})");
+
+        string port = _portCombo.Text.Trim();
+        if (port.Length > 0)
+        {
+            _settings.ComPort = port;
+        }
+
+        _settings.InvertSteering = _invertCheck.Checked;
+
+        try
+        {
+            _settings.Save();
+        }
+        catch
+        {
+            // The bindings are already active; failing to save must not break them.
+        }
+    }
+
     private void UpdateUi()
     {
         BridgeSnapshot snapshot = _bridge.GetSnapshot();
@@ -361,16 +452,6 @@ internal sealed class MainForm : Form
             snapshot.OutputThrottle,
             snapshot.OutputBrake,
             snapshot.OutputClutch);
-        string clutchSource = _bridge.ClutchChannel >= 0
-            ? $"Rz clutch=CH{_bridge.ClutchChannel + 1}"
-            : "Rz clutch=disabled (released)";
-        _toolTip.SetToolTip(
-            _axesPanel,
-            $"Axis sources: X steering=CH{_bridge.Channel + 1}, " +
-            $"Y accelerator=CH{_bridge.ThrottleChannel + 1}, " +
-            $"Z brake=CH{_bridge.BrakeChannel + 1}, {clutchSource}; " +
-            "buttons: CH8 left paddle/downshift (G920 button 6), " +
-            "CH9 right paddle/upshift (G920 button 5).");
 
         _valuesLabel.Text =
             $"Raw CH{_bridge.Channel + 1}: {snapshot.RawSteering}   ->   Wheel X: {snapshot.OutputSteering}" +
