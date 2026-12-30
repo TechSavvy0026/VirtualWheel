@@ -6,7 +6,7 @@ through vJoy. Games with a built-in G920 profile (The Crew, Forza, and most
 sim-racing titles) are meant to recognize it as a real G920 without Logitech
 drivers.
 
-The package contains two pieces:
+The package contains three pieces:
 
 1. **`VirtualWheel.dll`** - a UMDF 2 HID minidriver (based on Microsoft's MIT
    licensed `hid/vhidmini2` sample) that creates a root-enumerated virtual HID
@@ -27,6 +27,15 @@ The package contains two pieces:
        64-byte input/output report (accepted and ignored).
    - No force feedback: the exact G920 descriptor has no PID/FFB usages and the
      installer writes no `OEMForceFeedback` key.
+   - The device is deliberately **hidden from games whenever the wheel is not
+     connected**: `scripts\install-driver.ps1` also installs the small
+     `VirtualWheelPresence` helper service, which disables the root
+     `root\VirtualWheel` device (so Windows removes its HID children and
+     DirectInput/games no longer enumerate the G920) until the client reports
+     a live Arduino stream. Clicking **Disconnect** or closing/exiting the
+     client disables it again; while a connection is wanted but serial frames
+     go stale, the device stays enabled and the neutral failsafe holds all
+     axes/buttons at rest.
 2. **`VirtualWheelClient.exe`** - a small WinForms tray application that opens
    the Arduino on `COM6` (115200 8N1), parses its 22-byte iBus frames and
    pushes the wheel state to the virtual G920 through vendor output report
@@ -58,6 +67,18 @@ The package contains two pieces:
    remaining buttons - everything not mapped here - are untouched: the client
    never blocks, hooks or remaps the keyboard, so games keep reading their own
    keyboard bindings as before. No Arduino firmware changes are needed.
+3. **`VirtualWheelService.exe`** - a tiny LocalSystem Windows service
+   (`VirtualWheelPresence`, automatic start, installed to
+   `%ProgramFiles%\VirtualWheel` by `scripts\install-service.ps1`) that owns
+   the virtual wheel's PnP presence. The client connects to the named pipe
+   `\\.\pipe\VirtualWheelPresence` and sends `ACQUIRE` once live Arduino frames
+   have arrived (the service re-enables the root device), and `RELEASE` on
+   Disconnect/exit (the service disables it). If the client crashes or is
+   killed, the pipe closes and the service disables the device as well. At
+   service start the device is disabled, so a reboot does not leave a ghost
+   G920 visible before the client starts. Because the service runs with the
+   required privileges, the user-mode client never needs administrator rights
+   or a UAC prompt at runtime.
 
 > **Status:** the client builds cleanly with .NET 10 (2.0.0) and all protocol
 > self-tests pass. The driver builds with the VS C++ tools + Windows 11 WDK
@@ -132,7 +153,8 @@ The package contains two pieces:
 | CH4-CH7 | Not exposed as separate axes on the G920 (no Rx/Ry/Slider in the real descriptor). Still selectable as the source channel for steering, accelerator, brake or clutch in `settings.json`. |
 | Shift paddles | COM6 CH8 -> G920 button 6 (left paddle / downshift, DI bit 5); CH9 -> G920 button 5 (right paddle / upshift, DI bit 4); threshold 32768. |
 | Hat / other buttons | Hat always null `0x0F`; buttons 1..4 and 7..19 stay released; buttons 5/6 are the shift paddles. |
-| Failsafe | After 500 ms without a valid frame, X returns to centre (32767), logical pedals/clutch to 0 (raw pedal bytes `0xFF`, released), buttons 0, hat null. |
+| Failsafe | After 500 ms without a valid frame, X returns to centre (32767), logical pedals/clutch to 0 (raw pedal bytes `0xFF`, released), buttons 0, hat null. The virtual wheel stays visible while the connection is still wanted, so games hold the last device and see it go neutral; intentional Disconnect or client exit hides it instead. |
+| Game visibility | The virtual G920 exists to DirectInput/games only while the client is connected to a live Arduino stream. Clicking Disconnect or closing/exiting the client disables the root device (its HID children disappear) so games stop detecting it; reconnecting or restarting the client makes it appear again. Implemented by the `VirtualWheelPresence` helper service; if the helper is not installed the client logs a warning and falls back to an always-visible wheel. |
 | DirectInput view | Device type `Driving`, 4 axes, 19 buttons, 1 POV, no FFB. DirectInput maps the exact descriptor as X = `Wheel`, Y = `Accelerator`, Rz = `Brake`, Slider[0] = `Clutch` (the same mapping a real G920 produces; HID Z becomes DI Rz and HID Rz becomes DI Slider). |
 | Client window | Coloured bar meters for the four G920 axes (X steering, Y accelerator, Z brake, Rz clutch) with numeric readouts, plus button bitmask, frame/bad-byte counters and frame rate. |
 | Firmware | Included unchanged at `firmware\sketch_steeringwheel_sep1a\sketch_steeringwheel_sep1a.ino`. Its game steering limits, reset button and modes still shape CH1 before it leaves the Arduino. |
@@ -176,7 +198,8 @@ VirtualWheel/
     Program.cs             entry point, single-instance mutex, --minimized startup flag, crash log
     MainForm.cs            status, COM port picker, Connect, axis meters, log, Start with Windows
     AutoStart.cs           per-user Startup-folder shortcut create/remove (no elevation)
-    WheelBridge.cs         background worker: serial + HID + failsafe
+    WheelBridge.cs         background worker: serial + HID + failsafe + game visibility session
+    WheelPresence.cs       named-pipe client for the VirtualWheelPresence helper service
     IbusReader.cs          iBus frame parser / resynchroniser
     SteeringMath.cs        invert mapping, 8-bit pedal conversion, buttons, failsafe test
     WheelReport.cs         9-byte G920 state payload + 20-byte control report builder
@@ -185,14 +208,23 @@ VirtualWheel/
     AppSettings.cs         settings.json load/save
     AxisPanel.cs           coloured bar meters for X/Y/Z/Rz
     app.manifest           per-monitor DPI awareness, asInvoker
+  service/
+    VirtualWheelService.csproj  (net10.0-windows) LocalSystem helper service
+    Program.cs             --service / --console entry point
+    ServiceHost.cs         minimal SCM service host (no NuGet dependencies)
+    PresenceServer.cs      named-pipe server; enables/disables the root device
+    WheelDeviceControl.cs  SetupAPI device lookup + CM_Enable/Disable_DevNode
+    ServiceLog.cs          %ProgramData%\VirtualWheel\service.log logger
   tests/
     ProtocolTests/         dependency-free console self-tests
   scripts/
     check-prereqs.ps1      read-only toolchain/environment report
-    build-client.ps1       dotnet build of the WinForms client
+    build-client.ps1       dotnet build of the WinForms client + visibility helper service
     build-driver.ps1       MSBuild driver build (+ direct cl/link fallback) + Stampinf + staging (x64 or ARM64)
-    install-driver.ps1     cert + Inf2Cat + signtool + test signing + devcon + OEM registry identity
-    uninstall-driver.ps1   remove device, marked OEM keys, driver package, test certificate
+    install-driver.ps1     cert + Inf2Cat + signtool + test signing + devcon + OEM registry identity + helper
+    uninstall-driver.ps1   remove helper, device, marked OEM keys, driver package, test certificate
+    install-service.ps1    install/update and start the VirtualWheelPresence helper service
+    uninstall-service.ps1  stop and remove the helper service and its files
   build/                   created by the scripts (driver/package/certs/tools)
 ```
 
@@ -209,14 +241,23 @@ dotnet run --project tests\ProtocolTests -c Release
 # 2. Driver (needs VS 2022 C++ build tools, Windows 11 SDK, standalone WDK, and an x64 host)
 powershell -ExecutionPolicy Bypass -File scripts\build-driver.ps1
 
-# 3. Install the driver (self-elevates; disable Secure Boot first)
+# 3. Install the driver and visibility helper (self-elevates; disable Secure Boot first)
 #    First run creates a test certificate, signs the package and turns on test
 #    signing, then exits with 3010 asking for a reboot. Reboot and run again.
+#    The second run installs the driver and starts the VirtualWheelPresence service.
 powershell -ExecutionPolicy Bypass -File scripts\install-driver.ps1
+
+# Optional later: update just the helper service after rebuilding the client/service
+powershell -ExecutionPolicy Bypass -File scripts\install-service.ps1
 
 # 4. Close vJoySerialFeeder, then start the client
 client\bin\Release\net10.0-windows\VirtualWheelClient.exe
 ```
+
+While the client is disconnected (not started, Disconnect clicked, or the
+client closed), the virtual G920 is **not listed** in `joy.cpl`, DirectInput or
+games. It appears once the client connects to COM6 and receives live Arduino
+frames, and disappears again when you click Disconnect or exit the client.
 
 Verify with `joy.cpl` ("Set up USB game controllers"): **Logitech G920 Driving
 Force Racing Wheel USB** should be listed (that name comes from the OEM
@@ -289,6 +330,14 @@ Stored in `%LocalAppData%\VirtualWheel\settings.json` (defaults shown):
   steering invert checkbox are also editable in the window and saved on exit.
   Channel mapping and the other invert flags are edited in `settings.json`
   (restart the client to apply them).
+- Game visibility is tied to the connection, not a settings key: with
+  `AutoConnect` true the client connects at start, and the virtual G920 appears
+  only after the first live Arduino frame. Clicking **Disconnect** closes COM6,
+  sends neutral and tells the helper service to disable the device; the wheel
+  is then hidden from DirectInput/games. Closing the window, tray **Exit**, a
+  crash or a reboot likewise leave the device hidden. If serial frames merely
+  stop while the connection stays open, the wheel remains visible and the
+  neutral failsafe holds it at rest.
 - **Start with Windows** is a checkbox in the window. Its state is the
   presence of a per-user startup shortcut, not a `settings.json` property.
   Ticking it creates
@@ -355,6 +404,19 @@ Stored in `%LocalAppData%\VirtualWheel\settings.json` (defaults shown):
   and COM6 stayed open at about 74 Hz. Game-specific recognition and
   anti-cheat compatibility are still game-dependent and were not tested here
   (see caveats below).
+- **Hide-on-disconnect** was verified live end to end: with the helper service
+  running and the client connected to the Arduino (~73 Hz), DirectInput listed
+  `Logitech G920 Driving Force Racing Wheel USB` alongside vJoy. Clicking
+  **Disconnect** (or closing the client) disabled `ROOT\HIDCLASS\0001`
+  (problem code 22), removed its three HID interfaces and DirectInput listed
+  only vJoy; clicking **Connect**/reopening the client re-enabled the device
+  and DirectInput listed the G920 again. Killing a process holding an
+  `ACQUIRE` pipe session without sending `RELEASE` also disabled the device
+  within about a second, and the service disables it at startup/stop. The
+  client's UI shows "Hidden - virtual wheel not detected by games" in grey
+  while disconnected and "Connected - ... - visible to games" in green while
+  exposed. `ProtocolTests` still pass and both client and service build with
+  0 warnings / 0 errors.
 
 ## Important caveats (short version)
 

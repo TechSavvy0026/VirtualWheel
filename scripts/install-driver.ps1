@@ -670,6 +670,28 @@ try {
     # -----------------------------------------------------------------------
     Write-Step 'Installing the virtual wheel device'
 
+    # The visibility helper disables the device while the client is not
+    # connected; stop it (and the client) so devcon can update a healthy,
+    # enabled device. It is reinstalled/started again at the end.
+    $helperServiceName = 'VirtualWheelPresence'
+    $helperService = Get-Service -Name $helperServiceName -ErrorAction SilentlyContinue
+    if ($null -ne $helperService -and $helperService.Status -ne 'Stopped') {
+        Write-Host "   Stopping helper service $helperServiceName..."
+        try { Stop-Service -Name $helperServiceName -Force -ErrorAction SilentlyContinue } catch { }
+        $helperDeadline = (Get-Date).AddSeconds(10)
+        do {
+            Start-Sleep -Milliseconds 300
+            $helperService = Get-Service -Name $helperServiceName -ErrorAction SilentlyContinue
+        }
+        while ($null -ne $helperService -and $helperService.Status -ne 'Stopped' -and (Get-Date) -lt $helperDeadline)
+    }
+    $clients = @(Get-Process -Name 'VirtualWheelClient' -ErrorAction SilentlyContinue)
+    if ($clients.Count -gt 0) {
+        $clients | Stop-Process -Force -ErrorAction SilentlyContinue
+        Start-Sleep -Milliseconds 700
+        Write-Ok "Stopped $($clients.Count) running client process(es)"
+    }
+
     $existing = @(Get-WheelRootDevices)
     $devconCode = 0
     if ($existing.Count -gt 0) {
@@ -797,6 +819,35 @@ try {
         Write-Warn 'DirectInput will still see the wheel by its HID product string, but axis names in some games may differ.'
     }
 
+    # -----------------------------------------------------------------------
+    # 8. Install / update the game-visibility helper service
+    # -----------------------------------------------------------------------
+    Write-Step 'Installing the game-visibility helper service'
+
+    $serviceScript = Join-Path $PSScriptRoot 'install-service.ps1'
+    $serviceExe = Join-Path $root 'service\bin\Release\net10.0-windows\VirtualWheelService.exe'
+    if (-not (Test-Path -LiteralPath $serviceScript)) {
+        Write-Warn "scripts\install-service.ps1 not found; skipping the hide-on-disconnect helper."
+    }
+    elseif (-not (Test-Path -LiteralPath $serviceExe)) {
+        Write-Warn "Service build not found at $serviceExe; skipping the hide-on-disconnect helper."
+        Write-Warn 'Run scripts\build-client.ps1 (builds client + service), then scripts\install-service.ps1.'
+    }
+    else {
+        $psExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+        if ([Environment]::Is64BitOperatingSystem -and -not [Environment]::Is64BitProcess) {
+            $psExe = Join-Path $env:SystemRoot 'Sysnative\WindowsPowerShell\v1.0\powershell.exe'
+        }
+        $helperResult = Invoke-Native -FilePath $psExe -Arguments @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $serviceScript, '-NoPause')
+        if ($helperResult.Output) { Write-Host $helperResult.Output }
+        if ($helperResult.ExitCode -eq 0) {
+            Write-Ok 'Game-visibility helper installed and started (G920 hidden while disconnected)'
+        }
+        else {
+            Write-Warn "Helper installation exited with code $($helperResult.ExitCode). The wheel stays visible while disconnected until scripts\install-service.ps1 succeeds."
+        }
+    }
+
     Write-Host ''
     Write-Host 'Installation complete.' -ForegroundColor Green
     Write-Host ''
@@ -812,6 +863,8 @@ try {
         Write-Host '       then run client\bin\Release\net10.0-windows\VirtualWheelClient.exe'
     }
     Write-Host '  3. The client connects to COM6 automatically (settings: %LocalAppData%\VirtualWheel\settings.json).'
+    Write-Host '     The virtual G920 appears to games only while the client is connected to the Arduino,'
+    Write-Host '     and disappears from games/DirectInput again when you click Disconnect or close the client.'
     Write-Host '  4. Open "Set up USB game controllers" (joy.cpl) to confirm the Logitech G920 Driving Force Racing Wheel appears'
     Write-Host '     and its X axis moves when you turn the wheel. Then configure steering in your game.'
     Write-Host '  5. Forza titles may refuse to start while Windows test signing is on. After installing you can run:'

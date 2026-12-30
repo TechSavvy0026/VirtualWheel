@@ -183,9 +183,35 @@ Write-Host '============================' -ForegroundColor White
 
 try {
     # -----------------------------------------------------------------------
-    # 1. Stop the client so it releases the HID handle
+    # 1. Stop the client and remove the visibility helper service
     # -----------------------------------------------------------------------
-    Write-Step 'Stopping the Virtual Wheel client'
+    Write-Step 'Stopping the Virtual Wheel client and helper service'
+
+    $serviceScript = Join-Path $PSScriptRoot 'uninstall-service.ps1'
+    if (Test-Path -LiteralPath $serviceScript) {
+        $psExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+        if ([Environment]::Is64BitOperatingSystem -and -not [Environment]::Is64BitProcess) {
+            $psExe = Join-Path $env:SystemRoot 'Sysnative\WindowsPowerShell\v1.0\powershell.exe'
+        }
+        $serviceResult = Invoke-Native -FilePath $psExe -Arguments @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $serviceScript, '-NoPause')
+        if ($serviceResult.Output) { Write-Host $serviceResult.Output }
+        if ($serviceResult.ExitCode -ne 0) {
+            Write-Warn "Helper removal exited with code $($serviceResult.ExitCode); continuing with driver removal."
+        }
+    }
+    else {
+        $helperServiceName = 'VirtualWheelPresence'
+        $helper = Get-Service -Name $helperServiceName -ErrorAction SilentlyContinue
+        if ($null -ne $helper) {
+            try { Stop-Service -Name $helperServiceName -Force -ErrorAction SilentlyContinue } catch { }
+            Start-Sleep -Milliseconds 700
+            $null = Invoke-Native -FilePath 'sc.exe' -Arguments @('delete', $helperServiceName)
+        }
+        $helperDir = Join-Path $env:ProgramFiles 'VirtualWheel'
+        if (Test-Path -LiteralPath $helperDir) {
+            Remove-Item -LiteralPath $helperDir -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
 
     $clients = @(Get-Process -Name 'VirtualWheelClient' -ErrorAction SilentlyContinue)
     if ($clients.Count -gt 0) {

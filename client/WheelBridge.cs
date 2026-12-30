@@ -19,7 +19,8 @@ internal sealed record BridgeSnapshot(
     int OutputClutch,
     int OutputButtons,
     double FramesPerSecond,
-    bool FailsafeActive);
+    bool FailsafeActive,
+    bool HidHidden);
 
 /// <summary>
 /// Background worker that owns the COM port and the virtual G920 HID handle.
@@ -68,6 +69,7 @@ internal sealed class WheelBridge : IDisposable
     // Owned exclusively by the worker thread while it runs.
     private SerialPort? _port;
     private HidWheelDevice? _hid;
+    private WheelPresence? _presence;
 
     private BridgeSnapshot _snapshot;
 
@@ -90,7 +92,7 @@ internal sealed class WheelBridge : IDisposable
             SerialConnected: false,
             SerialMessage: "Disconnected",
             HidConnected: false,
-            HidMessage: "Searching for the virtual wheel...",
+            HidMessage: "Hidden - virtual wheel not detected by games",
             ValidFrames: 0,
             BadBytes: 0,
             RawSteering: WheelProtocol.SteeringCentre,
@@ -100,7 +102,8 @@ internal sealed class WheelBridge : IDisposable
             OutputClutch: 0,
             OutputButtons: 0,
             FramesPerSecond: 0,
-            FailsafeActive: false);
+            FailsafeActive: false,
+            HidHidden: true);
 
         _thread = new Thread(WorkerLoop)
         {
@@ -244,9 +247,12 @@ internal sealed class WheelBridge : IDisposable
         long framesAtWindowStart = 0;
         long nextSerialOpenAttempt = 0;
         long nextHidOpenAttempt = 0;
+        long nextPresenceAttempt = 0;
+        long presenceAcquiredAt = 0;
 
         double fps = 0;
         bool everHadFrame = false;
+        bool hadLiveStream = false;
         int rawSteering = WheelProtocol.SteeringCentre;
         int outputSteering = WheelProtocol.SteeringCentre;
         int outputThrottle = 0;
@@ -255,9 +261,11 @@ internal sealed class WheelBridge : IDisposable
         int outputButtons = 0;
 
         string serialMessage = "Disconnected";
-        string hidMessage = "Searching for the virtual wheel...";
+        string hidMessage = "Hidden - virtual wheel not detected by games";
         string lastSerialOpenError = string.Empty;
         string lastHidOpenError = string.Empty;
+        string lastPresenceError = string.Empty;
+        bool presenceUnavailable = false;
 
         while (!_stop)
         {
@@ -278,10 +286,16 @@ internal sealed class WheelBridge : IDisposable
                         lastFrameTick = 0;
                         everHadFrame = false;
                     }
+
                     else if (serialMessage != "Disconnected")
                     {
                         serialMessage = "Disconnected";
                     }
+
+                    // An intentional Disconnect (or app exit) must hide the
+                    // wheel; only a new live Arduino stream makes it appear
+                    // again.
+                    hadLiveStream = false;
                 }
                 else if (_port == null && now >= nextSerialOpenAttempt)
                 {
@@ -326,6 +340,7 @@ internal sealed class WheelBridge : IDisposable
                                     framesThisIteration = true;
                                     lastFrameTick = now;
                                     everHadFrame = true;
+                                    hadLiveStream = true;
                                 }
                             }
                         }
@@ -341,6 +356,72 @@ internal sealed class WheelBridge : IDisposable
                 }
 
                 // ------------------------------------------------------------
+                // Game visibility (virtual G920 presence)
+                // ------------------------------------------------------------
+                // Expose the wheel only after a real Arduino stream has been
+                // seen in this connection session. Opening a COM port alone is
+                // not enough (it could be another device, or the Arduino may
+                // not be sending iBus frames). Once live frames have arrived,
+                // keep the wheel exposed while connected is still desired,
+                // even if frames go stale or the port errors: the neutral
+                // failsafe holds the wheel centred instead of making it vanish.
+                // Clicking Disconnect or closing the client resets the session
+                // and hides the wheel from games.
+                bool presenceDesired = _desiredSerial && hadLiveStream;
+
+                if (presenceDesired)
+                {
+                    if (_presence == null && !presenceUnavailable && now >= nextPresenceAttempt)
+                    {
+                        if (WheelPresence.TryAcquire(out WheelPresence? acquiredPresence, out bool serviceUnavailable, out string presenceError))
+                        {
+                            _presence = acquiredPresence;
+                            presenceAcquiredAt = now;
+                            nextHidOpenAttempt = 0;
+                            lastHidOpenError = string.Empty;
+                            lastPresenceError = string.Empty;
+                            Log("Virtual wheel exposed to games (G920 visible)");
+                        }
+                        else if (serviceUnavailable)
+                        {
+                            presenceUnavailable = true;
+                            Log("Visibility helper unavailable (" + presenceError + "); falling back to an always-visible wheel. Run scripts\\install-service.ps1 to enable hide-on-disconnect.");
+                        }
+                        else
+                        {
+                            if (presenceError != lastPresenceError)
+                            {
+                                lastPresenceError = presenceError;
+                                Log("Could not expose virtual wheel: " + presenceError);
+                            }
+
+                            nextPresenceAttempt = now + RetryIntervalMs;
+                        }
+                    }
+                }
+                else if (!presenceUnavailable)
+                {
+                    if (_hid != null)
+                    {
+                        _hid.Dispose();
+                        _hid = null;
+                    }
+
+                    if (_presence != null)
+                    {
+                        _presence.Dispose();
+                        _presence = null;
+                        presenceAcquiredAt = 0;
+                        Log("Virtual wheel hidden from games (not connected)");
+                    }
+
+                    nextPresenceAttempt = 0;
+                    lastPresenceError = string.Empty;
+                }
+
+                bool exposureAllowed = _presence != null || presenceUnavailable;
+
+                // ------------------------------------------------------------
                 // Steering + failsafe
                 // ------------------------------------------------------------
                 bool freshFrame =
@@ -348,9 +429,9 @@ internal sealed class WheelBridge : IDisposable
                     lastFrameTick > 0 &&
                     !SteeringMath.IsStale(now, lastFrameTick, failsafeMs);
 
-                // Only warn about the failsafe while a connection is wanted.
-                // After an intentional Disconnect the wheel simply stays centred.
-                bool failsafeActive = !freshFrame && _desiredSerial;
+                // Only warn about the failsafe while the wheel is exposed.
+                // After an intentional Disconnect the wheel is hidden.
+                bool failsafeActive = !freshFrame && presenceDesired;
 
                 if (freshFrame)
                 {
@@ -381,7 +462,15 @@ internal sealed class WheelBridge : IDisposable
                 // ------------------------------------------------------------
                 // HID connection management
                 // ------------------------------------------------------------
-                if (_hid == null && now >= nextHidOpenAttempt)
+                if (!exposureAllowed)
+                {
+                    hidMessage = presenceDesired
+                        ? (lastPresenceError.Length > 0
+                            ? "Not exposed - " + lastPresenceError
+                            : "Exposing virtual wheel to games...")
+                        : "Hidden - virtual wheel not detected by games";
+                }
+                else if (_hid == null && now >= nextHidOpenAttempt)
                 {
                     if (HidWheelDevice.TryOpen(WheelProtocol.VendorId, WheelProtocol.ProductId, out HidWheelDevice? device, out string hidError))
                     {
@@ -390,21 +479,28 @@ internal sealed class WheelBridge : IDisposable
                             ? "G920 Driving Force Racing Wheel for Xbox One"
                             : device.ProductName;
 
-                        hidMessage = $"Connected - {product} (VID_{WheelProtocol.VendorId:X4}, PID_{WheelProtocol.ProductId:X4})";
+                        hidMessage = $"Connected - {product} (VID_{WheelProtocol.VendorId:X4}, PID_{WheelProtocol.ProductId:X4})" +
+                            (_presence != null ? " - visible to games" : string.Empty);
                         Log("Virtual wheel found: " + hidMessage);
                         lastHidOpenError = string.Empty;
                         lastHidWriteTick = 0;
                     }
                     else
                     {
-                        hidMessage = "Not found - install the virtual wheel driver";
-                        if (hidError != lastHidOpenError)
+                        bool startupGrace = _presence != null && now - presenceAcquiredAt < 3000;
+                        hidMessage = startupGrace
+                            ? "Exposing virtual wheel to games..."
+                            : "Not found - install the virtual wheel driver";
+
+                        if (hidError != lastHidOpenError && !startupGrace)
                         {
                             Log(hidError);
                             lastHidOpenError = hidError;
                         }
 
-                        nextHidOpenAttempt = now + RetryIntervalMs;
+                        nextHidOpenAttempt = now + (_presence != null && now - presenceAcquiredAt < 5000
+                            ? 200
+                            : RetryIntervalMs);
                     }
                 }
 
@@ -434,6 +530,17 @@ internal sealed class WheelBridge : IDisposable
                         hidMessage = "Connection lost - retrying";
                         nextHidOpenAttempt = now + RetryIntervalMs;
                         lastHidOpenError = string.Empty;
+
+                        // Re-acquire the visibility session so a restarted or
+                        // wedged helper re-enables the device cleanly.
+                        if (_presence != null)
+                        {
+                            _presence.Dispose();
+                            _presence = null;
+                            presenceAcquiredAt = 0;
+                            nextPresenceAttempt = 0;
+                            Log("Game visibility session reset after HID write failure");
+                        }
                     }
                 }
 
@@ -467,7 +574,8 @@ internal sealed class WheelBridge : IDisposable
                     OutputClutch: outputClutch,
                     OutputButtons: outputButtons,
                     FramesPerSecond: fps,
-                    FailsafeActive: failsafeActive);
+                    FailsafeActive: failsafeActive,
+                    HidHidden: _presence == null && !presenceUnavailable);
 
                 lock (_snapshotLock)
                 {
@@ -481,6 +589,10 @@ internal sealed class WheelBridge : IDisposable
                 CloseSerial(ref serialMessage, "Disconnected");
                 lastFrameTick = 0;
                 everHadFrame = false;
+                if (!_desiredSerial)
+                {
+                    hadLiveStream = false;
+                }
 
                 if (_hid != null)
                 {
@@ -488,11 +600,22 @@ internal sealed class WheelBridge : IDisposable
                     _hid = null;
                 }
 
-                hidMessage = "Connection lost - retrying";
+                if (_presence != null)
+                {
+                    _presence.Dispose();
+                    _presence = null;
+                }
+
+                presenceAcquiredAt = 0;
+                hidMessage = presenceUnavailable
+                    ? "Connection lost - retrying"
+                    : "Hidden - virtual wheel not detected by games";
                 nextSerialOpenAttempt = Environment.TickCount64 + RetryIntervalMs;
                 nextHidOpenAttempt = Environment.TickCount64 + RetryIntervalMs;
+                nextPresenceAttempt = Environment.TickCount64 + RetryIntervalMs;
                 lastSerialOpenError = string.Empty;
                 lastHidOpenError = string.Empty;
+                lastPresenceError = string.Empty;
                 Thread.Sleep(500);
             }
 
@@ -504,6 +627,12 @@ internal sealed class WheelBridge : IDisposable
         {
             _hid.Dispose();
             _hid = null;
+        }
+
+        if (_presence != null)
+        {
+            _presence.Dispose();
+            _presence = null;
         }
 
         if (_port != null)

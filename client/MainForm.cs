@@ -339,7 +339,9 @@ internal sealed class MainForm : Form
         BridgeSnapshot snapshot = _bridge.GetSnapshot();
 
         _hidValue.Text = snapshot.HidMessage;
-        _hidValue.ForeColor = snapshot.HidConnected ? OkColor : ErrorColor;
+        _hidValue.ForeColor = snapshot.HidConnected
+            ? OkColor
+            : (snapshot.HidHidden ? IdleColor : ErrorColor);
 
         _serialValue.Text = snapshot.SerialMessage;
         _serialValue.ForeColor = snapshot.SerialConnected

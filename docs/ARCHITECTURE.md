@@ -33,6 +33,13 @@ behind the main design choices.
 ```
 
 - The **client** owns the COM port and is the only writer of wheel state.
+- The **visibility helper service** (`VirtualWheelService.exe`, service name
+  `VirtualWheelPresence`, LocalSystem) owns whether the root-enumerated
+  `root\VirtualWheel` device is enabled or disabled. It exposes a named pipe
+  `\\.\pipe\VirtualWheelPresence`: `ACQUIRE` enables the device, `RELEASE`
+  disables it, and closing the pipe (client exit/crash) also disables it. While
+  disabled the HID children disappear and DirectInput/games cannot enumerate
+  the G920.
 - The **driver** is a HID minidriver only: it does not know about COM ports,
   iBus or axis semantics. It stores the current 10-byte G920 input report and
   returns it for every joystick input report request. Client -> driver data
@@ -156,6 +163,15 @@ Defaults (from `AppSettings`):
   connection is wanted.
 - Serial errors and unplug/replug are handled by closing the port, retrying
   every 1000 ms, resetting the parser buffer and starting again in failsafe.
+- **Failsafe versus disconnection:** once a live Arduino stream has been seen
+  in the current connection session, the virtual G920 stays enabled while the
+  connection is still wanted — including when frames stop arriving or the COM
+  port errors — so games see a present, neutral wheel (failsafe). An
+  intentional **Disconnect**, app exit, crash or reboot releases the presence
+  session and disables the device, so games stop detecting the wheel entirely.
+  Before the first live frame arrives in a session the wheel stays hidden
+  (`hadLiveStream == false`), so merely opening a COM port (or a wrong port)
+  does not expose it.
 
 ## 3. Virtual HID device
 
@@ -525,11 +541,40 @@ still enumerated and the client still received Arduino frames.
     `HidWheelDevice.TryOpen(0x046D, 0xC262, ...)`.
   - Writes the report immediately on a loop iteration that parsed frames, and
     otherwise at least every 10 ms (failsafe neutral and keep-alive).
-  - On HID write failure: disposes the handle, logs, retries after 1000 ms
-    while continuing to send the neutral state once reconnected (until serial
-    frames arrive).
+  - On HID write failure: disposes the handle, logs, resets any `WheelPresence`
+    session (so a restarted/wedged helper re-enables the device on the next
+    acquire), retries after 1000 ms while continuing to send the neutral state
+    once reconnected (until serial frames arrive).
+  - **Game visibility:** `presenceDesired = _desiredSerial && hadLiveStream`
+    (`hadLiveStream` becomes true on the first parsed frame and is reset by an
+    intentional Disconnect/exit or a new session). When desired, the worker
+    calls `WheelPresence.TryAcquire` (pipe `ACQUIRE`) which makes the helper
+    enable `root\VirtualWheel`; it then opens the HID collection. When not
+    desired, it disposes the HID handle first and then releases the presence
+    session (pipe `RELEASE`), which disables the device so games no longer see
+    it. The UI's `BridgeSnapshot.HidHidden` is true while no presence session
+    is held and the helper is available; its HID status line shows "Hidden -
+    virtual wheel not detected by games" in grey. If the helper pipe is not
+    reachable and the service is not installed at all
+    (`HKLM\SYSTEM\CurrentControlSet\Services\VirtualWheelPresence` absent),
+    the client logs "Visibility helper unavailable ... falling back to an
+    always-visible wheel" and keeps the old always-visible behaviour. If the
+    service is installed but stopped/not listening yet, the client keeps
+    retrying once per second ("Not exposed - the Virtual Wheel visibility
+    helper service is not running") and exposes the wheel as soon as the
+    service answers.
   - `Dispose()` sets the stop flag and joins the thread up to 2 s; the loop
-    closes the port and HID handle on exit.
+    closes the port, disposes the HID handle and then releases the presence
+    session on exit (and closing the pipe also makes the service disable the
+    device if the process dies abruptly).
+- **`WheelPresence.cs`**: named-pipe client for the helper service. Connects
+  with an 800 ms timeout, sends `ACQUIRE`, waits up to 10 s for an `OK ...`
+  reply and keeps the pipe open; `Dispose` sends `RELEASE`, waits up to 3 s
+  for the reply (the service disables the device before answering
+  `OK DISABLED`), then closes the pipe. When the pipe cannot be reached, it
+  checks whether the `VirtualWheelPresence` service is installed: absent ->
+  `serviceUnavailable=true` (permanent always-visible fallback); installed
+  but not answering -> `serviceUnavailable=false` (retry next second).
 - **`HidWheelDevice.cs`**: direct P/Invoke, no HID NuGet dependency:
   - `HidD_GetHidGuid` -> `SetupDiGetClassDevs(DIGCF_PRESENT |
     DIGCF_DEVICEINTERFACE)` -> enumerate interfaces with
@@ -562,6 +607,45 @@ still enumerated and the client still received Arduino frames.
   (16-bit, 0 = released), the 19-bit button mask and the hat byte;
   `WheelReport.BuildStatePayload` packs them into the 9-byte G920 payload and
   `BuildControlReport` wraps it in the 20-byte `0x11` report.
+
+## 4.1 Visibility helper service (`service/`)
+
+- **`VirtualWheelService.csproj`**: `net10.0-windows` console executable, no
+  NuGet packages. Installed to `%ProgramFiles%\VirtualWheel` by
+  `scripts\install-service.ps1`, registered as Windows service
+  `VirtualWheelPresence` (display name "Virtual Wheel Game Visibility",
+  Automatic start, LocalSystem, restart-on-failure) with binary path
+  `"...\VirtualWheelService.exe" --service`.
+- **`Program.cs`**: `--service` runs the SCM host; `--console` runs the pipe
+  server in the foreground for diagnostics; no arguments prints usage and
+  exits with 1063 (ERROR_FAILED_SERVICE_CONTROLLER_CONNECT).
+- **`ServiceHost.cs`**: minimal P/Invoke SCM host (`StartServiceCtrlDispatcher`
+  + `RegisterServiceCtrlHandlerEx` + `SetServiceStatus`) with no
+  `System.ServiceProcess` dependency; stop/shutdown cancels a
+  `CancellationToken`.
+- **`PresenceServer.cs`**: at startup calls
+  `WheelDeviceControl.SetEnabled(false, "Startup")` so a reboot does not leave
+  a visible ghost G920 before the client starts, then creates the named pipe
+  `VirtualWheelPresence` with a `PipeSecurity` ACL (LocalSystem and
+  Administrators full control, Authenticated Users read/write). One client at
+  a time (single-instance client): expects `ACQUIRE` as the first line, calls
+  `SetEnabled(true)`, replies `OK ENABLED`, then serves `PING`/`STATUS` until
+  `RELEASE` (calls `SetEnabled(false)`, replies `OK DISABLED`), the client
+  closes the pipe, or the service stops. The `finally` block disables the
+  device whenever the session had acquired it, so a crashed/killed client
+  leaves the wheel hidden. When the service stops it disables the device
+  again.
+- **`WheelDeviceControl.cs`**: enumerates devices with
+  `SetupDiGetClassDevs(0, null, 0, DIGCF_ALLCLASSES)`, filters by
+  `SPDRP_HARDWAREID == "root\VirtualWheel"` (so it does not depend on the
+  `ROOT\HIDCLASS\000x` index or vJoy's index), and calls
+  `CM_Disable_DevNode(devInst, 0)` / `CM_Enable_DevNode(devInst, 0)`.
+  Disabling the root device yields Status=Error, problem code 22
+  (`CM_PROB_DISABLED`), removes its three HID children and HID interfaces
+  (`g920probe` sees 0 interfaces; DirectInput lists no G920). Enabling brings
+  back the same instance and children without reinstalling anything.
+- **`ServiceLog.cs`**: appends timestamped lines to
+  `%ProgramData%\VirtualWheel\service.log` (512 KB rotation to `.old`).
 
 ## 5. Design decisions and alternatives
 
@@ -608,9 +692,27 @@ still enumerated and the client still received Arduino frames.
   are still arriving. The driver's timer only re-sends the stored state, so
   the client actively writes the neutral state (centre steering, released
   pedals, no buttons) when data is stale.
+- **Why hide the wheel by disabling the root device (helper service) instead
+  of removing the device or changing the descriptor?** A root-enumerated
+  device node stays present across reboots and client restarts. Disabling it
+  through `CM_Disable_DevNode` tears down its HID children and interfaces so
+  `joy.cpl`, DirectInput and games no longer enumerate the G920, while
+  enabling it restores the identical device/instance with no reinstall, no
+  re-enumeration of a different identity and no driver change. Doing it from a
+  small LocalSystem service lets the normal user-level client (including
+  sign-in auto-start) toggle visibility without UAC prompts; the pipe
+  protocol is deliberately tiny and its failure mode is safe (client warns
+  and keeps the wheel always visible; closing the pipe or exiting disables
+  it). Removing the device node (`pnputil /remove-device`) was rejected
+  because restarting would need `devcon`/install and could leave a disabled
+  yellow-marked device; a driver-side "hide" would require changing the
+  descriptor or failing HID IOCTLs, which breaks the exact G920 match and
+  cannot distinguish an intentional Disconnect from a game probing the
+  device.
 - **Why System.IO.Ports?** It is a small, supported NuGet package and avoids
   hand-rolled Win32 serial overlapped I/O. The client is framework-dependent
-  on .NET 10 (needs the .NET 10 Desktop Runtime on target PCs).
+  on .NET 10 (needs the .NET 10 Desktop Runtime on target PCs; the helper
+  service needs the .NET 10 runtime as well).
 - **Why write the OEM registry key from the installer?** Windows creates only
   a bare per-user key with the HID product string on first enumeration, which
   makes DirectInput show the HID product string but not all wheel metadata.
