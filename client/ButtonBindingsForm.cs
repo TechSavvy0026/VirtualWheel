@@ -15,6 +15,7 @@ internal sealed class ButtonBindingsForm : Form
 
     private readonly ButtonBindingRow[] _rows = new ButtonBindingRow[WheelProtocol.ButtonCount];
     private readonly System.Windows.Forms.Timer _liveTimer = new() { Interval = 100 };
+    private readonly ToolTip _rowToolTip = new();
     private readonly Func<int> _liveButtons;
 
     /// <summary>Bindings produced by pressing OK (sorted by button number).</summary>
@@ -40,8 +41,9 @@ internal sealed class ButtonBindingsForm : Form
         {
             Location = new Point(12, 8),
             Size = new Size(636, 58),
-            Text = "Bind any of the Logitech G920's 19 buttons (G920 button N = DirectInput button N-1) " +
-                "to any iBus channel CH1..CH9. Several buttons may share a channel; unbound buttons stay released. " +
+            Text = "Bind any G920 button to any iBus channel CH1..CH9. Rows use the original Logitech G920 " +
+                "button names; the number in brackets is the G920/DirectInput button number (DirectInput reports N-1). " +
+                "The D-pad is a hat, not a button. Several buttons may share a channel; unbound buttons stay released. " +
                 "Changes apply immediately when you press OK."
         };
 
@@ -100,6 +102,11 @@ internal sealed class ButtonBindingsForm : Form
                 Size = new Size(186, 22),
                 TextAlign = ContentAlignment.MiddleLeft
             };
+            string tip = ButtonToolTip(button);
+            if (tip.Length != 0)
+            {
+                _rowToolTip.SetToolTip(label, tip);
+            }
 
             var channel = new ComboBox
             {
@@ -212,13 +219,49 @@ internal sealed class ButtonBindingsForm : Form
         _liveTimer.Start();
     }
 
+    /// <summary>
+    /// Original Logitech G920 button name for each DirectInput button number,
+    /// with the G920/DirectInput number kept in brackets so bindings stay easy
+    /// to match against in-game button readouts. The G920 D-pad is a hat, not
+    /// one of these buttons.
+    /// </summary>
     private static string ButtonLabel(int button)
     {
         return button switch
         {
-            WheelProtocol.DownshiftButtonNumber => $"Button {button} (left paddle)",
-            WheelProtocol.UpshiftButtonNumber => $"Button {button} (right paddle)",
+            1 => "A (1)",
+            2 => "B (2)",
+            3 => "X (3)",
+            4 => "Y (4)",
+            WheelProtocol.UpshiftButtonNumber => "RB - right paddle (5)",
+            WheelProtocol.DownshiftButtonNumber => "LB - left paddle (6)",
+            7 => "Menu (7)",
+            8 => "View (8)",
+            9 => "RSB - right stick (9)",
+            10 => "LSB - left stick (10)",
+            11 => "Xbox (11)",
+            12 => "Reverse - shifter (12)",
+            13 => "Gear 1 (13)",
+            14 => "Gear 2 (14)",
+            15 => "Gear 3 (15)",
+            16 => "Gear 4 (16)",
+            17 => "Gear 5 (17)",
+            18 => "Gear 6 (18)",
+            19 => "Reverse alt. / unused (19)",
             _ => $"Button {button}"
+        };
+    }
+
+    private static string ButtonToolTip(int button)
+    {
+        return button switch
+        {
+            12 => "Button 12 is the Driving Force Shifter's Reverse gear on G920 hardware, " +
+                "and is where most games expect G920 reverse.",
+            19 => "Button 19 is a spare bit in the G920 report: current G920 hardware does not " +
+                "use it (Reverse is button 12). Logitech's older shifter table lists Reverse as " +
+                "button 19, so bind it here only if a game expects reverse there.",
+            _ => string.Empty
         };
     }
 
@@ -302,6 +345,7 @@ internal sealed class ButtonBindingsForm : Form
     {
         _liveTimer.Stop();
         _liveTimer.Dispose();
+        _rowToolTip.Dispose();
         base.OnFormClosed(e);
     }
 

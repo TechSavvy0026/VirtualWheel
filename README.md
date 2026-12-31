@@ -52,7 +52,7 @@ The package contains three pieces:
    | CH7 | joystick 2 Y | not exposed by the G920 descriptor; selectable as an optional source channel in settings |
    | CH8 | downshift trigger | G920 button 6 by default (left paddle, DirectInput bit 5); rebindable |
    | CH9 | upshift trigger | G920 button 5 by default (right paddle, DirectInput bit 4); rebindable |
-   | (any) | any channel 0..8 via `ButtonBindings` | any of the 19 G920 buttons (1..19), optional active-low inversion and threshold; edited in the **Buttons...** dialog or `settings.json` |
+   | (any) | any channel 0..8 via `ButtonBindings` | any of the 19 G920 buttons (A, B, X, Y, RB, LB, Menu, View, RSB, LSB, Xbox, Reverse, Gear 1..6, spare 19), optional active-low inversion and threshold; edited in the **Buttons...** dialog or `settings.json` |
    | (optional) | any channel 0..8 via `ClutchChannel` | Rz clutch, 8-bit inverted pedal; disabled by default (released) |
 
    The matching Arduino firmware is included for reference at
@@ -65,8 +65,11 @@ The package contains three pieces:
    identity. They remain usable as the source for steering, accelerator, brake,
    clutch or buttons via `settings.json`. All 19 buttons of the G920 can be
    bound to any iBus channel in the **Buttons...** dialog (or with
-   `ButtonBindings` in `settings.json`); by default only CH8 -> button 6 and
-   CH9 -> button 5 are bound, and unbound buttons stay released. The hat is
+   `ButtonBindings` in `settings.json`); the dialog shows the original G920
+   names (A, B, X, Y, RB/LB paddles, Menu, View, RSB, LSB, Xbox, Reverse,
+   Gear 1..6, plus spare button 19) with the button number in brackets. By
+   default only CH8 -> button 6 (LB/left paddle) and CH9 -> button 5
+   (RB/right paddle) are bound, and unbound buttons stay released. The hat is
    always null (`0x0F`). Keyboard keys are untouched: the client never blocks,
    hooks or remaps the keyboard, so games keep reading their own keyboard
    bindings as before. No Arduino firmware changes are needed.
@@ -155,7 +158,7 @@ The package contains three pieces:
 | Clutch (HID Rz) | Disabled/released by default (`ClutchChannel: -1`). Set `ClutchChannel` to 0..8 to map a spare iBus channel (for example 3 = CH4), optionally with `InvertClutch`. |
 | CH4-CH7 | Not exposed as separate axes on the G920 (no Rx/Ry/Slider in the real descriptor). Still selectable as the source channel for steering, accelerator, brake or clutch in `settings.json`. |
 | Default buttons | COM6 CH8 -> G920 button 6 (left paddle / downshift, DI bit 5); CH9 -> G920 button 5 (right paddle / upshift, DI bit 4); threshold 32768, not inverted. |
-| Button bindings | Any of the 19 G920 buttons (1..19) can be bound to any iBus channel CH1..CH9 in the **Buttons...** dialog or `ButtonBindings` in `settings.json`, with an optional active-low inversion (`Invert`) and press threshold (`Threshold`, 1..65535). Several buttons may share a channel; unbound buttons stay released. A custom binding applies immediately to the next serial frame; the dialog also shows live pressed/released state. |
+| Button bindings | Any of the 19 G920 buttons can be bound to any iBus channel CH1..CH9 in the **Buttons...** dialog or `ButtonBindings` in `settings.json`, with an optional active-low inversion (`Invert`) and press threshold (`Threshold`, 1..65535). The dialog labels rows with the original G920 names and numbers: 1 A, 2 B, 3 X, 4 Y, 5 RB/right paddle, 6 LB/left paddle, 7 Menu, 8 View, 9 RSB, 10 LSB, 11 Xbox, 12 Reverse (shifter), 13-18 Gear 1-6, 19 spare/alternate Reverse; the D-pad is a hat, not a button. Several buttons may share a channel; unbound buttons stay released. A custom binding applies immediately to the next serial frame; the dialog also shows live pressed/released state. |
 | Hat | Always null `0x0F` (the G920's hat/d-pad is not mapped). |
 | Failsafe | After 500 ms without a valid frame, X returns to centre (32767), logical pedals/clutch to 0 (raw pedal bytes `0xFF`, released), buttons 0, hat null. The virtual wheel stays visible while the connection is still wanted, so games hold the last device and see it go neutral; intentional Disconnect or client exit hides it instead. |
 | Game visibility | The virtual G920 exists to DirectInput/games only while the client is connected to a live Arduino stream. Clicking Disconnect or closing/exiting the client disables the root device (its HID children disappear) so games stop detecting it; reconnecting or restarting the client makes it appear again. Implemented by the `VirtualWheelPresence` helper service; if the helper is not installed the client logs a warning and falls back to an always-visible wheel. |
@@ -336,7 +339,14 @@ Stored in `%LocalAppData%\VirtualWheel\settings.json` (defaults shown):
   32768 (the firmware sends 0 or 65535).
 - `ButtonBindings`: a list of `{ "Button": 1..19, "Channel": 0..8, "Invert": bool, "Threshold": 1..65535 }`
   entries. `Button` is the G920 button number shown by `joy.cpl` (DirectInput
-  reports it 0-based, so G920 button N = DirectInput button N-1). A button is
+  reports it 0-based, so G920 button N = DirectInput button N-1). The
+  **Buttons...** dialog uses the original Logitech G920 names as labels:
+  1 = A, 2 = B, 3 = X, 4 = Y, 5 = RB (right paddle / gear up),
+  6 = LB (left paddle / gear down), 7 = Menu, 8 = View, 9 = RSB (right stick
+  button), 10 = LSB (left stick button), 11 = Xbox, 12 = Reverse (shifter),
+  13-18 = Gear 1..6, 19 = spare / alternate Reverse. The D-pad is a POV hat,
+  not one of these buttons. The names are display labels only; `Button` stays
+  numeric 1..19, so existing settings files and defaults are unchanged. A button is
   pressed when its channel's raw value is at least `Threshold`; with
   `"Invert": true` (active-low) the value is mirrored first (`65535 - raw`).
   Several buttons may use the same channel; a button with no entry stays
@@ -447,14 +457,19 @@ Stored in `%LocalAppData%\VirtualWheel\settings.json` (defaults shown):
   exposed. `ProtocolTests` still pass and both client and service build with
   0 warnings / 0 errors.
 - **Button bindings** were verified live with the **Buttons...** dialog while
-  the client was connected to COM6: binding G920 buttons 1 and 19 to CH8 with
+  the client was connected to COM6: binding G920 buttons 1 and 19 (A and the
+  spare button) to CH8 with
   `Active low` checked immediately produced `Buttons: 0x40001` in the client,
   and DirectInput reported `Buttons=[1,19]`; pressing **Reset defaults**
   restored the two default paddle bindings (`Button 5 <- CH9`, `Button 6 <- CH8`)
   and DirectInput returned to no buttons pressed. The dialog's live column
   showed the bound buttons as `pressed`/`released` while serial frames were
   flowing. All 19 buttons are accepted by the protocol/report layer
-  (`ProtocolTests`).
+  (`ProtocolTests`). After the labels were changed to the original G920 names,
+  the dialog was reopened and screenshotted with all 19 rows (A, B, X, Y,
+  RB/right paddle, LB/left paddle, Menu, View, RSB, LSB, Xbox, Reverse,
+  Gear 1-6, spare 19), the standard numeric `ButtonBindings` defaults still
+  selected on 5 and 6, and no change to the stored JSON schema.
 
 ## Important caveats (short version)
 

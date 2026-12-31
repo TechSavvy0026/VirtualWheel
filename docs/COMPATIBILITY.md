@@ -67,7 +67,34 @@ G920 produces on Windows):
 | Generic Desktop Z (`0x32`), 8-bit | `GUID_RzAxis` | `Brake` | yes, HID Z is reported as DirectInput Rz for this descriptor |
 | Generic Desktop Rz (`0x35`), 8-bit | `GUID_Slider` (Slider[0]) | `Clutch` | optional clutch channel, released by default |
 | Hat switch (`0x39`) | POV | `Hat Switch` | always centred (`-1` in Vortice); no hat mapping |
-| Buttons 1..19 | Buttons 0..18 | `Button 0` .. `Button 18` | 1:1; by default upshift = DirectInput button 5 (G920 button 5), downshift = button 6 (G920 button 6); any G920 button N appears as DirectInput button N-1 and can be bound in the client |
+| Buttons 1..19 | Buttons 0..18 | `Button 0` .. `Button 18` | 1:1; by default upshift = DirectInput button 5 (G920 button 5 = RB), downshift = button 6 (G920 button 6 = LB); any G920 button N appears as DirectInput button N-1 and can be bound in the client |
+
+The client's **Buttons...** dialog labels each row with the original Logitech
+G920 button name and keeps the button number in brackets:
+
+| G920 / DirectInput button | Dialog label | Physical control |
+| --- | --- | --- |
+| 1 | A (1) | A face button |
+| 2 | B (2) | B face button |
+| 3 | X (3) | X face button |
+| 4 | Y (4) | Y face button |
+| 5 | RB - right paddle (5) | Right paddle, gear up / upshift |
+| 6 | LB - left paddle (6) | Left paddle, gear down / downshift |
+| 7 | Menu (7) | Menu button |
+| 8 | View (8) | View button |
+| 9 | RSB - right stick (9) | Right stick button |
+| 10 | LSB - left stick (10) | Left stick button |
+| 11 | Xbox (11) | Xbox / guide button |
+| 12 | Reverse - shifter (12) | Driving Force Shifter Reverse gear |
+| 13-18 | Gear 1 (13) .. Gear 6 (18) | Shifter gears 1st-6th |
+| 19 | Reverse alt. / unused (19) | Spare report bit; Logitech's older shifter table lists Reverse here |
+
+The D-pad is reported as the 4-bit POV hat, not as one of buttons 1..19.
+Current G920 hardware reports the shifter's Reverse gear on button 12; some
+games and Logitech's older shifter table expect Reverse on button 19, so both
+buttons remain bindable. The labels are display-only: `ButtonBindings` in
+`settings.json` still stores numeric `Button` values 1..19, so existing
+settings files and the default paddle entries are unchanged.
 
 This Rz/Slider naming can look surprising, but it is exactly what DirectInput
 derives from the real G920 report descriptor and is not a bug. In games that
@@ -163,10 +190,11 @@ The intended setup is:
   `ClutchChannel` in `settings.json` to a spare channel (for example CH4) if
   you want one.
 - **Shift paddles (buttons 6/5 by default):** CH8 downshift -> G920 button 6
-  (left paddle), CH9 upshift -> G920 button 5 (right paddle).
+  (LB / left paddle), CH9 upshift -> G920 button 5 (RB / right paddle).
 - **Any of the 19 G920 buttons:** open **Buttons...** in the client (or edit
-  `ButtonBindings` in `settings.json`) to bind any G920 button to any iBus
-  channel CH1..CH9, with optional active-low inversion and threshold. Several
+  `ButtonBindings` in `settings.json`) to bind any G920 button (A, B, X, Y,
+  RB, LB, Menu, View, RSB, LSB, Xbox, Reverse, Gear 1..6, spare 19) to any
+  iBus channel CH1..CH9, with optional active-low inversion and threshold. Several
   buttons can share a channel; unbound buttons stay released. This is intended
   for other firmware/projects that send buttons or switches on different iBus
   channels (for example CH4-CH7). The client's own test firmware only sends
@@ -186,11 +214,12 @@ Things to keep in mind:
 - Some games detect a wheel and switch the whole control scheme to the wheel,
   or assign a default G920 button layout. Out of the box our active controls
   are steering (X), accelerator (Y), brake (Rz in DirectInput), optional clutch
-  (Slider), upshift (button 5) and downshift (button 6); the hat and the other
-  17 buttons stay released. You can bind any of the other 17 G920 buttons to
-  an iBus channel in the client's **Buttons...** dialog if your firmware
-  provides one; otherwise bind any other action (handbrake, camera, menus) to
-  the keyboard or a second device.
+  (Slider), upshift (button 5, RB / right paddle) and downshift (button 6,
+  LB / left paddle); the hat and the other 17 buttons stay released. You can
+  bind any of the other 17 G920 buttons (A, B, X, Y, Menu, View, RSB, LSB,
+  Xbox, Reverse, Gear 1..6, spare 19) to an iBus channel in the client's
+  **Buttons...** dialog if your firmware provides one; otherwise bind any
+  other action (handbrake, camera, menus) to the keyboard or a second device.
 - If a game shows pedals reversed, do not invert them in the game blindly:
   the G920 pedal bytes are already inverted by the client so DirectInput values
   rise when pressed. Check in `joy.cpl` first; use `InvertThrottle` /

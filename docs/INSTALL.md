@@ -433,8 +433,8 @@ Manual checks:
    direction" (or edit `InvertSteering` in `settings.json`).
 5. Default mapping: X = CH1 steering; Y = CH2 accelerator (inverted 8-bit
    G920 pedal); Z = CH3 brake (inverted 8-bit G920 pedal); Rz clutch disabled
-   by default; buttons 6/5 = CH8 downshift (left paddle) / CH9 upshift (right
-   paddle). CH4-CH7 are **not** separate G920 axes because the real G920
+   by default; buttons 6/5 = CH8 downshift (LB / left paddle) / CH9 upshift
+   (RB / right paddle). CH4-CH7 are **not** separate G920 axes because the real G920
    descriptor has no Rx/Ry/Slider; they can still be chosen as the source for
    steering, accelerator, brake, clutch or buttons in
    `%LocalAppData%\VirtualWheel\settings.json` by setting `SteeringChannel`,
@@ -444,22 +444,32 @@ Manual checks:
    `InvertClutch`; restart the client after editing. Deadband/expo/curve
    shaping is not implemented.
 6. **Bind all 19 G920 buttons:** click **Buttons...** to open the
-   **G920 Button Bindings** dialog. Each of the 19 buttons (G920 button N =
-   DirectInput button N-1; buttons 5/6 are marked as the right/left paddles)
-   can be set to `(not bound)` or to any iBus channel `CH1..CH9`, with an
-   **Active low** checkbox (invert the raw channel; press when
-   `65535 - raw >= Threshold`) and a **Threshold** (1..65535, default 32768;
-   without inversion press when `raw >= Threshold`). Several buttons may share
-   one channel, and unbound buttons always stay released. The **Live** column
-   shows `pressed`/`released` (or `unbound`) from the current output state.
-   **Reset defaults** restores CH8 -> button 6 and CH9 -> button 5 (not
-   inverted, threshold 32768); **Clear all** unbinds every button. **OK**
+   **G920 Button Bindings** dialog. Each row is labelled with the original
+   Logitech G920 button name and its number in brackets: A (1), B (2), X (3),
+   Y (4), RB - right paddle (5), LB - left paddle (6), Menu (7), View (8),
+   RSB - right stick (9), LSB - left stick (10), Xbox (11), Reverse -
+   shifter (12), Gear 1 (13) through Gear 6 (18), and Reverse alt. / unused
+   (19). The D-pad is a hat and is not one of these buttons. Each button
+   (G920 button N = DirectInput button N-1) can be set to `(not bound)` or to
+   any iBus channel `CH1..CH9`, with an **Active low** checkbox (invert the
+   raw channel; press when `65535 - raw >= Threshold`) and a **Threshold**
+   (1..65535, default 32768; without inversion press when `raw >= Threshold`).
+   Several buttons may share one channel, and unbound buttons always stay
+   released. The **Live** column shows `pressed`/`released` (or `unbound`)
+   from the current output state. **Reset defaults** restores CH8 ->
+   button 6 (LB/left paddle) and CH9 -> button 5 (RB/right paddle), not
+   inverted, threshold 32768; **Clear all** unbinds every button. **OK**
    applies the bindings on the next serial frame, saves them immediately and
-   logs the list; **Cancel** discards the edits. The same list is stored as
-   `ButtonBindings` in `%LocalAppData%\VirtualWheel\settings.json`, e.g.
+   logs the list; **Cancel** discards the edits. The names are display labels
+   only: the stored list still uses numeric buttons 1..19, so existing
+   settings files keep working. Button 12 is where G920 hardware reports the
+   shifter's Reverse gear; button 19 is a spare bit (Logitech's older shifter
+   table lists Reverse as 19), so both are bindable and the labels have
+   tooltips explaining this. The same list is stored as `ButtonBindings` in
+   `%LocalAppData%\VirtualWheel\settings.json`, e.g.
    `{ "Button": 1, "Channel": 3, "Invert": true, "Threshold": 32768 }` binds
-   G920 button 1 to CH4 active-low. Settings files from older versions without
-   `ButtonBindings` keep the two default paddle bindings.
+   A (G920 button 1) to CH4 active-low. Settings files from older versions
+   without `ButtonBindings` keep the two default paddle bindings.
 7. Minimizing hides the window to the notification area; double-click the
    tray icon to restore. Use the tray menu -> **Exit** to quit. Closing the
    window also exits. Settings (port, steering invert, button bindings) are

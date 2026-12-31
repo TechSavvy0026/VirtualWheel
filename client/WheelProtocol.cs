@@ -50,6 +50,10 @@ internal static class WheelProtocol
     // G920 DirectInput button bits (0-based):
     //   bit 4 = DI button 5 = right paddle / upshift (RB)
     //   bit 5 = DI button 6 = left paddle / downshift (LB)
+    // G920 button names shown in ButtonBindingsForm (numbers unchanged):
+    //   1 A, 2 B, 3 X, 4 Y, 5 RB/right paddle, 6 LB/left paddle, 7 Menu,
+    //   8 View, 9 RSB, 10 LSB, 11 Xbox, 12 Reverse (shifter),
+    //   13..18 Gear 1..6, 19 spare/alternate Reverse. The D-pad is the POV hat.
     public const int UpshiftButtonBit = 4;
     public const int DownshiftButtonBit = 5;
 

@@ -120,9 +120,9 @@ Defaults (from `AppSettings`):
 | Y accelerator, 8-bit pedal | CH2 (index 1) | `ThrottleChannel` | `InvertThrottle` (default `false`) | logical `raw`, then `AxisToG920Pedal` |
 | Z brake, 8-bit pedal | CH3 (index 2) | `BrakeChannel` | `InvertBrake` (default `false`) | logical `raw`, then `AxisToG920Pedal` |
 | Rz clutch, 8-bit pedal | disabled (`ClutchChannel = -1`) | `ClutchChannel` (0..8 or -1) | `InvertClutch` (default `false`) | logical `0` (released) when disabled; otherwise `raw`, then `AxisToG920Pedal` |
-| Button 6 (DI bit 5, left paddle), default | CH8 (index 7) | `ButtonBindings` entry | per-binding `Invert` (default `false`) | pressed when effective value `>= Threshold` (default 32768) |
-| Button 5 (DI bit 4, right paddle), default | CH9 (index 8) | `ButtonBindings` entry | per-binding `Invert` (default `false`) | pressed when effective value `>= Threshold` (default 32768) |
-| Any other G920 button 1..19 | unbound by default | `ButtonBindings` entry `{ Button, Channel, Invert, Threshold }` | per-binding `Invert` | `(not bound)` stays released; bound buttons use any channel 0..8 and default threshold 32768 |
+| Button 6 (DI bit 5, LB / left paddle), default | CH8 (index 7) | `ButtonBindings` entry | per-binding `Invert` (default `false`) | pressed when effective value `>= Threshold` (default 32768) |
+| Button 5 (DI bit 4, RB / right paddle), default | CH9 (index 8) | `ButtonBindings` entry | per-binding `Invert` (default `false`) | pressed when effective value `>= Threshold` (default 32768) |
+| Any other G920 button 1..19 (A, B, X, Y, RB, LB, Menu, View, RSB, LSB, Xbox, Reverse, Gear 1..6, spare 19) | unbound by default | `ButtonBindings` entry `{ Button, Channel, Invert, Threshold }` | per-binding `Invert` | `(not bound)` stays released; bound buttons use any channel 0..8 and default threshold 32768 |
 | Hat | - | fixed | n/a | always `0x0F` (null) |
 
 - The default `InvertSteering = true` mirrors the live vJoySerialFeeder profile
@@ -524,12 +524,18 @@ still enumerated and the client still received Arduino frames.
     shortcut, shows a warning and reverts on failure, and logs the change.
     **Buttons...** opens `ButtonBindingsForm` (modal, centred on the main
     window):
-    - 19 rows (G920 buttons 1..19; buttons 5/6 labelled right/left paddle),
-      each with a channel dropdown `(not bound)`/`CH1`..`CH9`, an Active low
-      checkbox, a Threshold numeric box (1..65535, default 32768) and a Live
-      label (`unbound`, `released`, `pressed`; 100 ms WinForms timer reading
-      `BridgeSnapshot.OutputButtons` from the bridge). Channel/invert/threshold
-      controls are disabled while a row is unbound.
+    - 19 rows (G920 buttons 1..19, labelled with their original G920 names and
+      the button number in brackets: A (1), B (2), X (3), Y (4), RB - right
+      paddle (5), LB - left paddle (6), Menu (7), View (8), RSB - right stick
+      (9), LSB - left stick (10), Xbox (11), Reverse - shifter (12), Gear 1
+      (13)..Gear 6 (18), Reverse alt. / unused (19); buttons 12 and 19 have
+      explanatory tooltips), each with a channel dropdown
+      `(not bound)`/`CH1`..`CH9`, an Active low checkbox, a Threshold numeric
+      box (1..65535, default 32768) and a Live label (`unbound`, `released`,
+      `pressed`; 100 ms WinForms timer reading `BridgeSnapshot.OutputButtons`
+      from the bridge). Channel/invert/threshold controls are disabled while a
+      row is unbound. Labels are display-only; `ButtonBinding.Button` stays
+      numeric 1..19 and the serialized JSON is unchanged.
     - **Reset defaults** fills the two default paddle bindings; **Clear all**
       sets every row to `(not bound)`; **OK** normalizes the rows and returns
       them; **Cancel** discards edits.
